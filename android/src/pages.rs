@@ -100,6 +100,8 @@ struct Block {
     bg: Option<[u8; 3]>,
     liked: bool,
     disliked: bool,
+    /// Отмечать популярные треки молнией: в альбомах и плейлистах.
+    best: bool,
 }
 
 impl Block {
@@ -658,7 +660,7 @@ fn menu(b: usize, i: usize) {
         let Some(t) = s.block(b).and_then(|b| b.tracks.get(i).cloned()) else { return };
         let Some(ui) = s.ui.upgrade() else { return };
         let pages = ui.global::<Pages>();
-        let mut row = prow(&t, None);
+        let mut row = prow(&t, None, false);
         pages.set_menu_track(row.clone());
         pages.set_menu_liked(s.player.is_liked(&t.id));
         pages.set_menu_disliked(s.player.is_disliked(&t.id));
@@ -993,7 +995,7 @@ fn pcard(c: &LCard, icons: &Icons) -> PCard {
     }
 }
 
-fn prow(t: &Track, pos: Option<&String>) -> PRow {
+fn prow(t: &Track, pos: Option<&String>, best: bool) -> PRow {
     PRow {
         id: t.id.clone().into(),
         title: if t.version.is_empty() { t.title.clone() } else { format!("{} {}", t.title, t.version) }.into(),
@@ -1001,6 +1003,7 @@ fn prow(t: &Track, pos: Option<&String>) -> PRow {
         cover: Image::default(),
         explicit: t.explicit,
         pos: pos.cloned().unwrap_or_default().into(),
+        best: best && t.best,
     }
 }
 
@@ -1009,7 +1012,7 @@ fn pblock(b: &Block, rows: Range<usize>, icons: &Icons) -> PBlock {
     let first = rows.start == 0;
     let (cards, rows) = if b.kind == GRID { (&b.shown_cards()[rows], 0..0) } else { (b.shown_cards(), rows) };
     let cards: Vec<PCard> = cards.iter().map(|c| pcard(c, icons)).collect();
-    let mut rows: Vec<PRow> = rows.map(|i| prow(&b.tracks[i], b.pos.get(i))).collect();
+    let mut rows: Vec<PRow> = rows.map(|i| prow(&b.tracks[i], b.pos.get(i), b.best)).collect();
     // В альбоме оригинал подписывает только треки с другим составом исполнителей.
     if b.kind == NUMBERED {
         rows.iter_mut().filter(|r| r.subtitle.as_str() == b.subtitle).for_each(|r| r.subtitle = "".into());
@@ -1306,7 +1309,7 @@ fn fetch(api: &Api, uid: &str, key: &Key) -> Result<PageData, String> {
                 ..Block::new(ALBUM_HEAD, &a.title)
             };
             let pos = (1..=tracks.len()).map(|n| n.to_string()).collect();
-            let list = Block { kind: NUMBERED, pos, subtitle: a.artists.clone(), ..Block::tracks("", tracks) };
+            let list = Block { kind: NUMBERED, pos, subtitle: a.artists.clone(), best: true, ..Block::tracks("", tracks) };
             let cover = LCard { covers: a.cover.iter().cloned().collect(), ..Default::default() };
             let wave = Block { subtitle: a.title.clone(), bg, cards: vec![cover], ..Block::new(WAVE, "Моя волна по альбому") };
             PageData { overlay: true, has_search: true, entity: Entity::Album(a.id.clone()), ..PageData::new(&a.title, vec![head, list, wave]) }
@@ -1316,7 +1319,7 @@ fn fetch(api: &Api, uid: &str, key: &Key) -> Result<PageData, String> {
             let sub = [p.owner.clone(), tracks_word(tracks.len() as u64)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
             let liked = api.liked_playlist_keys(uid).is_ok_and(|keys| keys.contains(&format!("playlist:{u}:{k}")));
             let head = Block { subtitle: sub, image: p.covers.first().cloned(), text: likes_text(p.likes), liked, ..Block::new(LIST_HEAD, &p.title) };
-            PageData { entity: Entity::Playlist(p.uid.clone(), p.kind.clone()), ..PageData::new(&p.title, vec![head, Block::tracks("", tracks)]) }
+            PageData { entity: Entity::Playlist(p.uid.clone(), p.kind.clone()), ..PageData::new(&p.title, vec![head, Block { best: true, ..Block::tracks("", tracks) }]) }
         }
         Key::Likes => {
             let tracks = api.liked_tracks(uid)?;

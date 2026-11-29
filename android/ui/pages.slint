@@ -26,6 +26,7 @@ export struct PRow {
     cover: image,
     explicit: bool,
     pos: string,
+    best: bool,
 }
 
 export struct PBlock {
@@ -250,6 +251,13 @@ component TrackLine inherits Rectangle {
         font-weight: 500;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+    if root.item.best: Image {
+        x: root.item.pos != "" ? 4px : 2px;
+        width: 12px;
+        height: 12px;
+        source: root.icons.best;
+        colorize: T.fg.with-alpha(0.50);
     }
     property <length> left: root.plain ? -12px : root.item.pos != "" ? 36px : 16px;
     if !root.plain: Cover {

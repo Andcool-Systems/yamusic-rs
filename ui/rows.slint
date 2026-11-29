@@ -32,6 +32,7 @@ export component TrackRow inherits TouchArea {
     // Выпуск на странице своего подкаста: название открывает карточку выпуска, как ссылка
     // `/album/{id}/track/{id}` у `PodcastMeta` оригинала, а не ту же страницу.
     in property <bool> open-card;
+    in property <bool> play-title;
     callback play();
     callback like();
     callback remove();
@@ -106,7 +107,9 @@ export component TrackRow inherits TouchArea {
                 enabled: root.block != "";
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
-                    if root.open-card {
+                    if root.play-title {
+                        root.play();
+                    } else if root.open-card {
                         App.row-open-track(root.block, root.index);
                     } else {
                         App.row-open-album(root.block, root.index);
@@ -405,18 +408,14 @@ export component AlbumTrackRow inherits Rectangle {
     }
 }
 
-// История поиска: карточка альбома, плейлиста или трека (не исполнителя).
-// Обложка 40, название, исполнитель/год, лайк справа.
+// История поиска: карточка альбома, плейлиста или исполнителя.
 export component HistoryCardRow inherits TouchArea {
     in property <CardItem> item;
-    in property <string> block;
-    in property <int> index;
+    in property <bool> hot: root.has-hover;
     callback play();
     callback open();
-    callback like();
-    callback menu();
     height: 56px;
-    property <bool> hot: root.has-hover;
+    clicked => { root.open(); }
     property <float> emphasis: hot ? 1 : 0;
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     mouse-cursor: MouseCursor.pointer;
@@ -437,8 +436,9 @@ export component HistoryCardRow inherits TouchArea {
             Rectangle { background: Theme.surface-color-primary-enabled-list.transparentize(1 - (root.hot ? 1 : 0)); }
         }
         Path {
-            x: play-area.x; y: play-area.y;
-            width: play-area.width; height: play-area.height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 24px; height: 24px;
             viewbox-width: 24; viewbox-height: 24;
             commands: "M24 12C24 5.37258 18.6274 0 12 0C5.37258 0 0 5.37258 0 12C0 18.6274 5.37258 24 12 24C18.6274 24 24 18.6274 24 12Z"
                 + "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z";
@@ -448,7 +448,8 @@ export component HistoryCardRow inherits TouchArea {
             animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
         }
         play-area := TouchArea {
-            width: 24px; height: 24px;
+            x: 0; y: 0;
+            width: parent.width; height: parent.height;
             mouse-cursor: MouseCursor.pointer;
             clicked => { root.play(); }
         }
@@ -485,51 +486,16 @@ export component HistoryCardRow inherits TouchArea {
             color: Theme.controls-color-primary-text-enabled;
         }
     }
-    if item.track-id != "": Rectangle {
+    Rectangle {
         x: parent.width - 48px;
-        y: 8px;
-        width: 40px;
-        height: 40px;
-        Text {
-            x: parent.width - 18px - self.width;
-            y: parent.y;
-            text: item.track-duration;
-            font-size: Theme.font-size-label-m;
-            font-weight: 500;
-            color: Theme.controls-color-primary-text-enabled;
-        }
-    }
-    if item.track-id != "": Rectangle {
-        x: parent.width - 40px - 8px;
         y: 8px;
         width: 40px;
         height: 40px;
         Icon {
             visible: root.hot;
-            source: Icons.more-small;
+            source: Icons.arrow-right-small;
             size: 20px;
-            colorize: menu-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
-            animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
-        }
-        menu-ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { root.menu(); }
-        }
-    }
-    if item.track-id == "": Rectangle {
-        x: parent.width - 48px;
-        y: 8px;
-        width: 40px;
-        height: 40px;
-        Icon {
-            source: Icons.like-small;
-            size: 20px;
-            colorize: like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
-            animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
-        }
-        like-ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => { root.like(); }
+            colorize: Theme.controls-color-primary-text-enabled;
         }
     }
 }
@@ -537,13 +503,11 @@ export component HistoryCardRow inherits TouchArea {
 // История поиска: исполнитель (круглая аватарка, имя, лейбл, arrow).
 export component HistoryArtistRow inherits TouchArea {
     in property <CardItem> item;
-    in property <string> block;
-    in property <int> index;
+    in property <bool> hot: root.has-hover;
     callback play();
     callback open();
-    callback like();
     height: 56px;
-    property <bool> hot: root.has-hover;
+    clicked => { root.open(); }
     property <float> emphasis: hot ? 1 : 0;
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     mouse-cursor: MouseCursor.pointer;
@@ -564,8 +528,9 @@ export component HistoryArtistRow inherits TouchArea {
             Rectangle { background: Theme.surface-color-primary-enabled-list.transparentize(1 - (root.hot ? 1 : 0)); }
         }
         Path {
-            x: play-area.x; y: play-area.y;
-            width: play-area.width; height: play-area.height;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: 24px; height: 24px;
             viewbox-width: 24; viewbox-height: 24;
             commands: "M24 12C24 5.37258 18.6274 0 12 0C5.37258 0 0 5.37258 0 12C0 18.6274 5.37258 24 12 24C18.6274 24 24 18.6274 24 12Z"
                 + "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.3188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z";
@@ -575,7 +540,8 @@ export component HistoryArtistRow inherits TouchArea {
             animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
         }
         play-area := TouchArea {
-            width: 24px; height: 24px;
+            x: 0; y: 0;
+            width: parent.width; height: parent.height;
             mouse-cursor: MouseCursor.pointer;
             clicked => { root.play(); }
         }

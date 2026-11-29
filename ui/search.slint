@@ -7,7 +7,7 @@ import { TrackRow, BlockHeader, Tab, ChartLine, HistoryCardRow, HistoryArtistRow
 import { Shelf, CarouselArrow } from "shelf.slint";
 
 // Строка чарта: место и стрелка слева, дальше обычная строка трека.
-export component SearchPage inherits Rectangle {
+export component SearchPage inherits TouchArea {
     property <length> pad: 25px;
     property <bool> typing: App.search-text != "";
     property <length> header-h: typing ? 92px : 172px;
@@ -86,24 +86,32 @@ export component SearchPage inherits Rectangle {
                     y: 44px + mod(i, row-count) * 56px;
                     width: col-w;
                     height: 56px;
-                    if c.round: HistoryArtistRow {
+                    property <length> pointer-x: root.mouse-x + root.absolute-position.x - self.absolute-position.x;
+                    property <length> pointer-y: root.mouse-y + root.absolute-position.y - self.absolute-position.y;
+                    property <bool> row-hot: root.has-hover && pointer-x >= 0px && pointer-x < self.width && pointer-y >= 0px && pointer-y < self.height;
+                    if c.track.id != "": TrackRow {
                         width: parent.width;
-                        item: c;
+                        hot: parent.row-hot;
+                        item: c.track;
                         block: "search-history";
                         index: i;
+                        play-title: true;
                         play => { App.play-search-history(i); }
-                        open => { App.open-card("search-history", i); }
                         like => { App.like-search-history(i); }
                     }
-                    if !c.round: HistoryCardRow {
+                    if c.track.id == "" && c.round: HistoryArtistRow {
                         width: parent.width;
+                        hot: parent.row-hot;
                         item: c;
-                        block: "search-history";
-                        index: i;
                         play => { App.play-search-history(i); }
                         open => { App.open-card("search-history", i); }
-                        like => { App.like-search-history(i); }
-                        menu => { App.row-menu("search-history", i, self.absolute-position.x + self.width - 20px, self.absolute-position.y + self.height); }
+                    }
+                    if c.track.id == "" && !c.round: HistoryCardRow {
+                        width: parent.width;
+                        hot: parent.row-hot;
+                        item: c;
+                        play => { App.play-search-history(i); }
+                        open => { App.open-card("search-history", i); }
                     }
                 }
             }

@@ -3235,14 +3235,7 @@ impl Ctx {
         let rows = cards
             .iter()
             .map(|c| {
-                let (track_id, track_duration) = if let Some(t) = &c.track {
-                    let mins = t.duration_ms / 60000;
-                    let secs = (t.duration_ms % 60000) / 1000;
-                    (t.id.clone(), format!("{}:{:02}", mins, secs))
-                } else {
-                    (String::new(), String::new())
-                };
-                let item = CardItem {
+                let mut item = CardItem {
                     title: c.title.clone().into(),
                     playlist_target: playlist_cards::card_target(&c.target, &c.kind),
                     subtitle: c.subtitle.clone().into(),
@@ -3250,10 +3243,13 @@ impl Ctx {
                     year: c.year.clone().into(),
                     likes: c.likes.map(group_digits).unwrap_or_default().into(),
                     explicit: c.explicit,
-                    track_id: track_id.into(),
-                    track_duration: track_duration.into(),
                     ..Default::default()
                 };
+                if let Some(t) = c.track.as_ref().filter(|_| block == "search-history") {
+                    item.track = self.track_item(t);
+                    let pic = self.cover(t.cover.as_deref(), 40.0, |r: &mut CardItem, img| r.track.cover = img);
+                    return (item, pic.into_iter().collect());
+                }
                 let uri = |i: usize| c.covers.get(i).map(|s| s.as_str());
                 let pics = [
                     self.cover(uri(0), css, |r: &mut CardItem, img| r.cover = img),
@@ -3311,42 +3307,6 @@ impl Ctx {
         }
         self.play_target(&c.target, &c.title);
         self.start();
-    }
-
-    fn like_card(self: &Rc<Self>, block: &str, i: usize) {
-        let card = self.st.borrow().cards.get(block).and_then(|c| c.get(i).cloned());
-        let Some(c) = card else { return };
-        if let Some(id) = c.target.strip_prefix("artist:") {
-            let liked = !self.st.borrow().liked_artists.contains(id);
-            if liked {
-                self.st.borrow_mut().liked_artists.insert(id.to_string());
-                if let Some(d) = self.st.borrow_mut().disliked_artists.as_mut() {
-                    d.remove(id);
-                }
-            } else {
-                self.st.borrow_mut().liked_artists.remove(id);
-            }
-            let Some(net) = self.st.borrow().net.clone() else { return };
-            let (id, title) = (id.to_string(), c.title.clone());
-            std::thread::spawn(move || {
-                match net.api.like_entity(&net.uid, "artists", &id, !liked) {
-                    Ok(()) if liked => net.say(format!("{title} в коллекции")),
-                    Ok(()) => net.say(format!("{title} удалён из коллекции")),
-                    Err(e) => net.say(format!("Не удалось сохранить: {e}")),
-                }
-            });
-            return;
-        }
-        if let Some(id) = c.target.strip_prefix("album:") {
-            let title = c.title.clone();
-            let cover = c.covers.first().cloned();
-            self.toggle_album_like(id, &c.kind, &title, cover.as_deref());
-            return;
-        }
-        if c.target.starts_with("playlist:") {
-            let title = c.title.clone();
-            self.toggle_playlist_like(&c.target, &title);
-        }
     }
 
     fn open_card(self: &Rc<Self>, block: &str, i: usize) {
@@ -5580,7 +5540,11 @@ fn register_extra(app: &App) {
         with_ctx(|c| c.play_card("search-history", i.max(0) as usize));
     });
     app.on_like_search_history(|i| {
-        with_ctx(|c| c.like_card("search-history", i.max(0) as usize));
+        with_ctx(|c| {
+            if let Some(t) = c.row_track("search-history", i.max(0) as usize) {
+                c.like(t);
+            }
+        });
     });
 
     app.on_artist_play(|| {
@@ -5889,6 +5853,147 @@ fn cutout_bottom_fades_to_transparent() {
     assert_eq!(a[..5], [255; 5]);
     assert!(a[5..].windows(2).all(|w| w[0] > w[1]), "{a:?}");
     assert!(a[9] < 30, "{a:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { renderer_name: Some("skia".into()), mock_time: true, ..Default::default() },
+    )))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<App>();
+    let icons = ui.global::<Icons>();
+    let icon = |width, height| {
+        let mut pixels = SharedPixelBuffer::<Rgba8Pixel>::new(width, height);
+        pixels.make_mut_slice().fill(Rgba8Pixel { r: 255, g: 255, b: 255, a: 255 });
+        Image::from_rgba8(pixels)
+    };
+    icons.set_like_small(icon(8, 4));
+    icons.set_liked_small(icon(4, 8));
+    icons.set_more_small(icon(8, 2));
+    app.set_motion(false);
+    app.set_page(Page::Search);
+    app.set_search_tab(1);
+    let track = TrackItem {
+        id: "42".into(),
+        title: "Track title".into(),
+        duration: "3:45".into(),
+        artist_names: ModelRc::from(Rc::new(VecModel::from(vec![SharedString::from("First"), SharedString::from("Second")]))),
+        ..Default::default()
+    };
+    app.set_search_history(ModelRc::from(Rc::new(VecModel::from(vec![
+        CardItem { title: "Album".into(), ..Default::default() },
+        CardItem { track: track.clone(), ..Default::default() },
+        CardItem { title: "Artist".into(), round: true, ..Default::default() },
+        CardItem { track: TrackItem { id: "84".into(), title: "Other track".into(), ..Default::default() }, ..Default::default() },
+    ]))));
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let played = calls.clone();
+    app.on_play_search_history(move |i| played.borrow_mut().push(("play", i, 0)));
+    let opened = calls.clone();
+    app.on_open_card(move |block, i| {
+        assert_eq!(block, "search-history");
+        opened.borrow_mut().push(("open", i, 0));
+    });
+    let albums = calls.clone();
+    app.on_row_open_album(move |block, i| {
+        assert_eq!(block, "likes-preview");
+        albums.borrow_mut().push(("album", i, 0));
+    });
+    let artists = calls.clone();
+    app.on_row_open_artist(move |block, i, j| {
+        assert_eq!(block, "search-history");
+        artists.borrow_mut().push(("artist", i, j));
+    });
+    let liked = calls.clone();
+    app.on_like_search_history(move |i| liked.borrow_mut().push(("like", i, 0)));
+    let menu = calls.clone();
+    app.on_row_menu(move |block, i, x, y| {
+        assert_eq!(block, "search-history");
+        assert!((x - 706.0).abs() < 1.0 && (y - 352.0).abs() < 1.0, "menu anchor: {x}, {y}");
+        menu.borrow_mut().push(("menu", i, 0));
+    });
+    app.on_track_liked(|id, revision| id == "42" && revision == 1);
+
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let move_to = |x, y| window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    let click = |x, y| {
+        move_to(x, y);
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    let crop = |x, y, w, h| {
+        let image = window.take_snapshot().unwrap();
+        image.as_slice().chunks_exact(image.width() as usize).skip(y).take(h)
+            .flat_map(|row| row[x..x + w].iter().copied()).collect::<Vec<_>>()
+    };
+    move_to(248.0, 303.0);
+    let idle = crop(300, 308, 1, 1);
+    let duration = crop(689, 318, 35, 26);
+    let cover = crop(260, 316, 34, 32);
+    move_to(430.0, 324.0);
+    let hot = crop(300, 308, 1, 1);
+    assert_ne!(hot, idle);
+    assert!(crop(689, 318, 35, 26) != duration);
+    assert!(crop(260, 316, 34, 32) != cover);
+    let artist_ink = crop(310, 333, 31, 17);
+    move_to(315.0, 341.0);
+    assert!(crop(310, 333, 31, 17) != artist_ink);
+    for x in [277.0, 315.0, 352.0, 643.0, 706.0] {
+        move_to(x, 332.0);
+        assert_eq!(crop(300, 308, 1, 1), hot);
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(250));
+        assert_eq!(crop(300, 308, 1, 1), hot);
+    }
+    let unliked = crop(633, 321, 20, 22);
+    let other_unliked = crop(1142, 321, 20, 22);
+    app.set_likes_revision(1);
+    assert!(crop(633, 321, 20, 22) != unliked);
+    assert!(crop(1142, 321, 20, 22) == other_unliked);
+
+    click(260.0, 276.0);
+    click(294.0, 276.0);
+    click(706.0, 276.0);
+    click(769.0, 276.0);
+    click(803.0, 276.0);
+    click(1215.0, 276.0);
+    assert_eq!(*calls.borrow(), [
+        ("play", 0, 0), ("play", 0, 0), ("open", 0, 0),
+        ("play", 2, 0), ("play", 2, 0), ("open", 2, 0),
+    ]);
+    calls.borrow_mut().clear();
+
+    click(315.0, 321.0);
+    click(430.0, 322.0);
+    click(277.0, 332.0);
+    click(315.0, 341.0);
+    click(355.0, 341.0);
+    click(643.0, 332.0);
+    click(706.0, 332.0);
+    click(786.0, 332.0);
+    click(1152.0, 332.0);
+    assert_eq!(*calls.borrow(), [
+        ("play", 1, 0), ("play", 1, 0), ("play", 1, 0),
+        ("artist", 1, 0), ("artist", 1, 1), ("like", 1, 0), ("menu", 1, 0),
+        ("play", 3, 0), ("like", 3, 0),
+    ]);
+
+    app.set_likes_preview(ModelRc::from(Rc::new(VecModel::from(vec![track]))));
+    app.set_page(Page::Collection);
+    for y in (245..340).step_by(4) {
+        click(315.0, y as f32);
+        if calls.borrow().last() == Some(&("album", 0, 0)) {
+            break;
+        }
+    }
+    assert_eq!(calls.borrow().last(), Some(&("album", 0, 0)));
 }
 
 #[cfg(test)]

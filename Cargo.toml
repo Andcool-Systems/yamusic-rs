@@ -74,6 +74,9 @@ futures-lite = "2"
 # Токен в связке ключей (GNOME Keyring, KWallet) через тот же zbus.
 secret-service = { version = "5.2", default-features = false, features = ["rt-async-io-crypto-rust"] }
 
+[dev-dependencies]
+i-slint-backend-testing = { version = "1.19", features = ["renderer-skia"] }
+
 [build-dependencies]
 slint-build = "1.19"
 

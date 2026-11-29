@@ -3309,6 +3309,7 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         let Some(net) = self.st.borrow().net.clone() else { return };
+        net.refresh("search-landing");
         match net.get("search-landing") {
             None => app.set_search_loading(true),
             Some(Err(e)) => {

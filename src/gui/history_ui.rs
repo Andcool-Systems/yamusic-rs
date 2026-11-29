@@ -42,9 +42,7 @@ fn days(data: &Data) -> &[Day] {
 impl Ctx {
     pub(super) fn enter_history(self: &Rc<Self>) {
         if let Some(net) = self.st.borrow().net.clone() {
-            if net.peek("history").is_some() {
-                net.refresh("history");
-            }
+            net.refresh("history");
         }
         self.refresh_history();
     }

@@ -1847,7 +1847,9 @@ impl Api {
         if status.is_success() {
             Ok(())
         } else {
-            Err(format!("HTTP {status}: {}", short(&text)))
+            let track_id = play.get("trackId").and_then(|v| v.as_str()).unwrap_or("?");
+            let context = play.get("context").and_then(|v| v.as_str()).unwrap_or("?");
+            Err(format!("plays: HTTP {status} track={track_id} context={context} body={}", short(&text)))
         }
     }
 

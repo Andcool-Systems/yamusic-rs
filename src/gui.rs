@@ -501,6 +501,10 @@ impl Ctx {
                 });
             }
             self.update_list_current();
+            if app.get_page() == Page::History {
+                self.schedule_history_refresh();
+                self.refresh_history();
+            }
         }
     }
 

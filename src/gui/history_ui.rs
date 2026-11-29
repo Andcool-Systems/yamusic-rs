@@ -26,6 +26,7 @@ struct HistState {
 
 thread_local! {
     static HS: RefCell<HistState> = RefCell::new(HistState { view: (0.0, 800.0), ..Default::default() });
+    static HIST_REFRESH: Timer = Timer::default();
 }
 
 /// Запас строк за краем экрана, в пикселях.
@@ -153,6 +154,29 @@ impl Ctx {
             let view = h.borrow().view;
             *h.borrow_mut() = HistState { view: (0.0, view.1), ..Default::default() };
         });
+        HIST_REFRESH.with(|t| {
+            // Stop any pending debounced refresh
+            t.stop();
+        });
+    }
+
+    pub(super) fn schedule_history_refresh(self: &Rc<Self>) {
+        let weak = self.ui.clone();
+        HIST_REFRESH.with(|t| {
+            t.start(TimerMode::SingleShot, Duration::from_secs(2), move || {
+                if let Some(ui) = weak.upgrade() {
+                    with_ctx(|c| {
+                        // Only refresh if still on History page and net is available
+                        if ui.global::<App>().get_page() == Page::History {
+                            if let Some(net) = c.st.borrow().net.clone() {
+                                net.refresh("history");
+                                c.refresh_history();
+                            }
+                        }
+                    })
+                }
+            });
+        });
     }
 
     /// Какие строки на экране и какой день выбран во вкладках.
@@ -226,6 +250,9 @@ impl Ctx {
             _ => (ListKind::Tracks, String::from("history")),
         };
         self.play_tracks(g.tracks.clone(), t, kind, &id, &g.title);
+        if let Some(net) = self.st.borrow().net.clone() {
+            net.refresh("history");
+        }
     }
 
     fn hist_like(self: &Rc<Self>, i: usize) {

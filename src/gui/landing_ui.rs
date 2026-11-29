@@ -507,10 +507,9 @@ impl Ctx {
             "concert" => sys::open_url(&format!("https://music.yandex.ru/concert/{arg}")),
             "album" | "playlist" if play => self.play_target(target, title),
             "artist" if play => {
-                if let Some(net) = self.st.borrow().net.clone() {
-                    net.play_artist(&self.player, arg, title, None);
-                    self.start();
-                }
+                let Some(net) = self.st.borrow().net.clone() else { return };
+                net.play_artist(&self.player, arg, title, None);
+                self.start();
             }
             _ => self.open_target(target, title),
         }

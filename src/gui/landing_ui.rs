@@ -38,7 +38,8 @@ fn color(c: Option<[u8; 3]>) -> Color {
 fn view_kind(kind: &str) -> &str {
     match kind {
         "RECOMMENDED_PLAYLISTS" | "NEW_PLAYLISTS" | "EDITORIAL_COMPILATION" | "NON_MUSIC_EDITORIAL_COMPILATION" | "PERSONAL_PLAYLISTS"
-        | "EDITORIAL_ARTISTS" | "PERSONAL_ARTISTS" | "EDITORIAL_ALBUMS" | "NON_MUSIC_CATALOG" => "CARDS",
+        | "EDITORIAL_ARTISTS" | "PERSONAL_ARTISTS" | "EDITORIAL_ALBUMS" | "NON_MUSIC_CATALOG" | "NON_MUSIC_CATEGORY" => "CARDS",
+        "PODCASTS_CHART_ALBUMS" => "CHART_ALBUMS",
         // Лендинги жанров и подборок: у оригинала те же ленты карточек (модуль 84266 в 5772-…js).
         "META_TAG_PLAYLISTS" | "META_TAG_POPULAR_PLAYLISTS" | "META_TAG_NEW_ALBUMS" | "META_TAG_POPULAR_ARTISTS" => "CARDS",
         "EDITORIAL_WAVES" | "META_TAG_WAVE" => "WAVES",

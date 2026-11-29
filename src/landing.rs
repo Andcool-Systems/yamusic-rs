@@ -460,7 +460,7 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 });
             }
         }
-        "CHART_ALBUMS" => {
+        "CHART_ALBUMS" | "PODCASTS_CHART_ALBUMS" => {
             for it in items("items") {
                 let d = it.get("data").unwrap_or(&it);
                 let Some(al) = merged(d, "album") else { continue };
@@ -509,6 +509,8 @@ pub fn parse_block(kind: &str, v: &Value) -> LBlock {
                 });
             }
         }
+        // Сервер присылает всю категорию, больше десяти тысяч подкастов; целиком её показывает «Смотреть всё».
+        "NON_MUSIC_CATEGORY" => b.cards = items("items").iter().take(100).filter_map(item_card).collect(),
         _ => {
             b.cards = items("items").iter().filter_map(item_card).collect();
         }

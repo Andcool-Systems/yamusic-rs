@@ -2,7 +2,7 @@
 //! Живёт в своём потоке, UI шлёт ему команды и читает `Shared`.
 
 use crate::ahead::Ahead;
-use crate::api::{Account, Api, Batch, Res, Track, WaveSession, WAVE};
+use crate::api::{Account, Api, Batch, Res, StreamUrl, Track, WaveSession, WAVE};
 use crate::config::log;
 use crate::eq::{Eq, EqParams};
 use crate::fade::{Fade, FadeOut};
@@ -383,25 +383,22 @@ fn account_retry_delay(attempt: u32) -> Duration {
 }
 
 fn load_track(api: &Api, t: &Track) -> Res<Audio> {
-    let (url, format) = api.stream_url(&t.id)?;
-    if format != "FLAC" {
-        return open_track(api, t, &url, format);
+    let link = api.stream_url(&t.id)?;
+    if link.format != "FLAC" {
+        return open_track(api, t, link);
     }
-    open_track(api, t, &url, format).or_else(|e| {
+    open_track(api, t, link).or_else(|e| {
         log(format!("трек {}: FLAC не открылся ({e}), играет mp3", t.id));
-        let (url, format) = api.mp3_url(&t.id)?;
-        open_track(api, t, &url, format)
+        open_track(api, t, api.mp3_url(&t.id)?)
     })
 }
 
-fn open_track(api: &Api, t: &Track, url: &str, format: String) -> Res<Audio> {
-    let (again, id, lossless) = (api.clone(), t.id.clone(), format == "FLAC");
-    // Ссылка подписана и живёт недолго, поэтому для докачки берётся новая — на тот же файл:
-    // докачка с середины FLAC из mp3 испортила бы трек.
-    let buf = Buf::download(api.open_from(url, 0)?, move |from| {
-        let url = if lossless { again.flac_url(&id)?.ok_or("у трека больше нет FLAC")? } else { again.mp3_url(&id)?.0 };
-        again.open_from(&url, from)
-    })?;
+fn open_track(api: &Api, t: &Track, link: StreamUrl) -> Res<Audio> {
+    let (first, format) = (api.open_from(&link.url, 0)?, link.format.clone());
+    let (again, id) = (api.clone(), t.id.clone());
+    // Ссылка подписана и живёт недолго. Заново подписывается тот же вариант: повторный выбор
+    // взял бы качество, которое успели сменить, и другой файл.
+    let buf = Buf::download(first, move |from| again.open_from(&again.stream_again(&id, &link)?, from))?;
     let dec = Decoded::open(buf.reader()).map_err(|e| format!("не удалось декодировать: {e}"))?;
     Ok((buf, dec, format))
 }
@@ -2299,8 +2296,8 @@ mod tests {
     #[ignore]
     fn stream_and_decode() {
         let api = Api::new("");
-        let (url, _) = api.stream_url("57703").expect("stream url");
-        let bytes = api.fetch_bytes(&url).expect("download");
+        let link = api.stream_url("57703").expect("stream url");
+        let bytes = api.fetch_bytes(&link.url).expect("download");
         assert!(bytes.len() > 50_000);
         let dec = Decoded::open(Cursor::new(bytes)).expect("decode");
         let samples = dec.take(44100).count();

@@ -489,7 +489,7 @@ impl Ctx {
         LS.with(|l| l.borrow().cards.get(b)?.get(i).cloned())
     }
 
-    fn open_landing_target(self: &Rc<Self>, target: &str, title: &str, play: bool) {
+    pub(super) fn open_landing_target(self: &Rc<Self>, target: &str, title: &str, play: bool) {
         let (kind, arg) = target.split_once(':').unwrap_or((target, ""));
         match kind {
             "likes" => self.navigate(Page::List, Some("likes".into()), true),

@@ -60,7 +60,7 @@ export struct PinItem {
 
 export struct CardItem {
     title: string,
-    // Действия при наведении: playlist:UID:KIND или album:ID:тип подкаста и книги.
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
     playlist-target: string,
     subtitle: string,
     cover: image,
@@ -112,7 +112,7 @@ export struct LTab {
 // Карточка блока лендинга; блоку нужны только свои поля.
 export struct LCard {
     title: string,
-    // Действия при наведении: playlist:UID:KIND или album:ID:тип подкаста и книги.
+    // Действия при наведении: playlist:UID:KIND или album:ID:тип, у исполнителя artist:ID.
     playlist-target: string,
     subtitle: string,
     sub2: string,

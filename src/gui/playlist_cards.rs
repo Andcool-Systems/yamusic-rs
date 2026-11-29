@@ -1,4 +1,4 @@
-//! Действия с карточки плейлиста, подкаста или книги без перехода на страницу.
+//! Действия с карточки плейлиста, альбома, подкаста или книги без перехода на страницу.
 
 use super::*;
 
@@ -12,14 +12,14 @@ pub(super) fn is_nonmusic(kind: &str) -> bool {
     matches!(kind, "podcast" | "audiobook" | "fairy-tale")
 }
 
-/// Подкаст, книга или сказка с карточки: `album:ID:тип`. Тип нужен подписи и тосту подписки.
+/// Альбом, подкаст, книга или сказка с карточки: `album:ID:тип`. Тип нужен подписи и тосту подписки.
 fn album_parts(target: &str) -> Option<(&str, &str)> {
     let (id, kind) = target.strip_prefix("album:")?.split_once(':')?;
-    (id.parse::<u64>().is_ok() && is_nonmusic(kind)).then_some((id, kind))
+    id.parse::<u64>().is_ok().then_some((id, kind))
 }
 
 pub(super) fn card_target(target: &str, kind: &str) -> SharedString {
-    if playlist_parts(target).is_some() {
+    if playlist_parts(target).is_some() || target.starts_with("artist:") {
         return target.into();
     }
     let album = format!("{target}:{kind}");
@@ -78,13 +78,16 @@ impl Ctx {
                     if self.playlist_card_state(target).can_like {
                         let cover = self.st.borrow().cards.values().flatten().find(|c| c.target == album).and_then(|c| c.covers.first().cloned());
                         let cover = cover.or_else(|| landing_ui::card_cover(&album));
-                        self.toggle_subscription(id, kind, title, cover.as_deref());
+                        self.toggle_album_like(id, kind, title, cover.as_deref());
                     }
                 }
                 PlaylistCardAction::Trailer => {}
                 PlaylistCardAction::Menu => self.open_playlist_card_menu(target, title, x, y),
             }
             return;
+        }
+        if target.starts_with("artist:") && action == PlaylistCardAction::Play {
+            return self.open_landing_target(target, title, true);
         }
         let Some((owner, kind)) = playlist_parts(target) else { return };
         match action {
@@ -211,10 +214,10 @@ impl Ctx {
         self.update_playlist_cards();
     }
 
-    /// Подписка на подкаст, книгу или сказку — лайк альбома. Тост с обложкой и ссылками
+    /// Лайк альбома, он же подписка на подкаст, книгу или сказку: у неё тост с обложкой и ссылками
     /// (`notifications-info.*-collection`, модуль 96295), ошибка —
     /// `error-messages.error-during-action` (модуль 92966).
-    pub(super) fn toggle_subscription(self: &Rc<Self>, id: &str, kind: &str, title: &str, cover: Option<&str>) {
+    pub(super) fn toggle_album_like(self: &Rc<Self>, id: &str, kind: &str, title: &str, cover: Option<&str>) {
         let Some(net) = self.st.borrow().net.clone() else { return };
         let liked = !self.st.borrow().liked_albums.contains(id);
         self.set_album_liked(id, liked);
@@ -225,10 +228,11 @@ impl Ctx {
                 net.refresh("collection");
             }
             let _ = slint::invoke_from_event_loop(move || with_ctx(|c| match saved {
-                Ok(()) => c.subscribe_toast(&kind, &title, &id, cover.as_deref(), liked),
+                Ok(()) if is_nonmusic(&kind) => c.subscribe_toast(&kind, &title, &id, cover.as_deref(), liked),
+                Ok(()) => c.toast(if liked { format!("«{title}» в коллекции") } else { format!("«{title}» удалён из коллекции") }),
                 Err(e) => {
-                    log(format!("подписка на {id}: {e}"));
-                    // Не сохранилось — подписка остаётся прежней.
+                    log(format!("лайк альбома {id}: {e}"));
+                    // Не сохранилось — лайк остаётся прежним.
                     c.set_album_liked(&id, !liked);
                     c.toast("При выполнении действия произошла ошибка");
                 }
@@ -251,12 +255,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn card_target_only_for_playlists_and_nonmusic_albums() {
+    fn card_target_for_playlists_albums_and_artists() {
         assert_eq!(card_target("playlist:42:1003", ""), "playlist:42:1003");
         assert_eq!(card_target("album:18837614", "podcast"), "album:18837614:podcast");
         assert_eq!(album_parts("album:18837614:audiobook"), Some(("18837614", "audiobook")));
-        assert_eq!(card_target("album:123", ""), "");
-        assert_eq!(card_target("album:123", "single"), "");
-        assert_eq!(card_target("artist:5", ""), "");
+        assert_eq!(card_target("album:123", ""), "album:123:");
+        assert_eq!(album_parts("album:123:"), Some(("123", "")));
+        assert_eq!(card_target("album:123", "single"), "album:123:single");
+        assert_eq!(card_target("artist:5", ""), "artist:5");
+        assert_eq!(card_target("tag:rock", ""), "");
     }
 }

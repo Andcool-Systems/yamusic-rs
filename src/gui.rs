@@ -4153,38 +4153,7 @@ impl Ctx {
             return;
         }
         let Some(a) = &l.album else { return };
-        if playlist_cards::is_nonmusic(&a.kind) {
-            self.toggle_subscription(&a.id, &a.kind, &l.title, a.cover.as_deref());
-            return;
-        }
-        let Some(net) = self.st.borrow().net.clone() else { return };
-        let uid = self.st.borrow().uid.clone();
-        let ui = self.ui();
-        let app = ui.global::<App>();
-        let id = a.id.clone();
-        let liked = !app.get_list_liked();
-        app.set_list_liked(liked);
-        {
-            let st = &mut *self.st.borrow_mut();
-            let set = &mut st.liked_albums;
-            if liked {
-                set.insert(id.clone());
-            } else {
-                set.remove(&id);
-            }
-        }
-        let title = l.title.clone();
-        std::thread::spawn(move || {
-            let saved = net.api.like_entity(&uid, "albums", &id, !liked);
-            if saved.is_ok() {
-                net.refresh("collection");
-            }
-            net.say(match saved {
-                Ok(()) if liked => format!("«{title}» в коллекции"),
-                Ok(()) => format!("«{title}» удалён из коллекции"),
-                Err(e) => format!("Не удалось сохранить: {e}"),
-            });
-        });
+        self.toggle_album_like(&a.id, &a.kind, &l.title, a.cover.as_deref());
     }
 
     /// Тост подписки на подкаст, книгу или сказку, как BaseNotificationLike: «Подкаст {название}

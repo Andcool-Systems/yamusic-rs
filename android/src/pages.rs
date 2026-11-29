@@ -185,8 +185,10 @@ struct Entry {
 
 /// Сколько треков в одной части списка: ListView создаёт только видимые части.
 const PART_ROWS: usize = 40;
+/// Сколько карточек в одной части сетки.
+const PART_CARDS: usize = 12;
 
-/// Блок на экране: блок страницы `block` и его треки `rows`. Длинный список треков
+/// Блок на экране: блок страницы `block` и его треки или карточки сетки `rows`. Длинный список
 /// режется на части, иначе «Мне нравится» на тысячи треков создаёт все строки сразу.
 struct Part {
     block: usize,
@@ -195,11 +197,20 @@ struct Part {
 }
 
 fn parts_of(block: usize, b: &Block) -> Vec<Part> {
-    let n = b.tracks.len();
-    if !matches!(b.kind, TRACKS | NUMBERED) || n <= PART_ROWS {
+    let (n, step) = match b.kind {
+        TRACKS | NUMBERED => (b.tracks.len(), PART_ROWS),
+        GRID => (b.shown_cards().len(), PART_CARDS),
+        _ => (b.tracks.len(), usize::MAX),
+    };
+    if n <= step {
         return vec![Part { block, rows: 0..n, loaded: false }];
     }
-    (0..n).step_by(PART_ROWS).map(|s| Part { block, rows: s..(s + PART_ROWS).min(n), loaded: false }).collect()
+    (0..n).step_by(step).map(|s| Part { block, rows: s..(s + step).min(n), loaded: false }).collect()
+}
+
+/// На сколько частей от показанной остаются картинки. Часть сетки занимает почти весь экран.
+fn keep_parts(kind: i32) -> usize {
+    if kind == GRID { 2 } else { 10 }
 }
 
 struct St {
@@ -243,7 +254,10 @@ pub fn start(ui: &App, api: Arc<Api>, player: Player) {
     let p = ui.global::<Pages>();
     p.on_back(back);
     p.on_open_search(|| push(Key::Search));
-    p.on_card(|b, i| card(part(b).0, i as usize));
+    p.on_card(|b, i| {
+        let (b, first) = part(b);
+        card(b, first + i as usize);
+    });
     p.on_track(|b, i| {
         let (b, first) = part(b);
         track(b, first + i as usize)
@@ -331,6 +345,7 @@ fn back() {
         if let Some(ui) = s.ui.upgrade() {
             ui.invoke_refocus();
         }
+        IMAGES.with(|images| images.cancel_pending());
         if s.stack.len() > 1 {
             s.stack.pop();
             s.show();
@@ -350,7 +365,11 @@ impl St {
         let Some(ui) = self.ui.upgrade() else { return };
         if let Some(top) = self.stack.last_mut() {
             top.scroll = ui.global::<Pages>().get_scroll();
+            // Модели и картинки закрытой страницы соберутся заново при возврате.
+            top.blocks = Rc::new(VecModel::default());
+            top.parts.clear();
         }
+        IMAGES.with(|images| images.cancel_pending());
         if key == Key::Search {
             ui.global::<Pages>().set_query("".into());
         }
@@ -448,9 +467,19 @@ impl St {
     fn load_part(&mut self, shown: usize) {
         let Some(ui) = self.ui.upgrade() else { return };
         let scale = ui.window().scale_factor();
+        let icons = ui.get_icons();
         let Some(e) = self.stack.last_mut() else { return };
+        let Some(visible) = e.data.as_ref().map(|d| d.visible()) else { return };
+        let Some(kind) = e.parts.get(shown).and_then(|p| visible.get(p.block)).map(|b| b.kind) else { return };
+        // Дальние части отдают картинки и загрузят их снова, когда вернутся на экран.
+        for (i, p) in e.parts.iter_mut().enumerate().filter(|(i, p)| p.loaded && i.abs_diff(shown) > keep_parts(kind)) {
+            p.loaded = false;
+            if let Some(block) = visible.get(p.block) {
+                e.blocks.set_row_data(i, pblock(block, p.rows.clone(), &icons));
+            }
+        }
         let Some(p) = e.parts.get_mut(shown).filter(|p| !p.loaded) else { return };
-        let Some(block) = e.data.as_ref().and_then(|d| d.visible().get(p.block).copied()) else { return };
+        let Some(block) = visible.get(p.block) else { return };
         p.loaded = true;
         load_block_images(&e.blocks, shown, block, p.rows.clone(), scale);
     }
@@ -489,7 +518,9 @@ impl St {
         let Some(block) = e.data.as_ref().and_then(|d| d.visible().get(b).copied()) else { return };
         for (shown, p) in e.parts.iter().enumerate().filter(|(_, p)| p.block == b) {
             e.blocks.set_row_data(shown, pblock(block, p.rows.clone(), &icons));
-            load_block_images(&e.blocks, shown, block, p.rows.clone(), scale);
+            if p.loaded {
+                load_block_images(&e.blocks, shown, block, p.rows.clone(), scale);
+            }
         }
     }
 }
@@ -951,10 +982,11 @@ fn prow(t: &Track, pos: Option<&String>) -> PRow {
     }
 }
 
-/// Блок на экране с треками `rows`; у продолжения длинного списка нет заголовка.
+/// Блок на экране с треками или карточками `rows`; у продолжения длинного списка нет заголовка.
 fn pblock(b: &Block, rows: Range<usize>, icons: &Icons) -> PBlock {
     let first = rows.start == 0;
-    let cards: Vec<PCard> = b.shown_cards().iter().map(|c| pcard(c, icons)).collect();
+    let (cards, rows) = if b.kind == GRID { (&b.shown_cards()[rows], 0..0) } else { (b.shown_cards(), rows) };
+    let cards: Vec<PCard> = cards.iter().map(|c| pcard(c, icons)).collect();
     let mut rows: Vec<PRow> = rows.map(|i| prow(&b.tracks[i], b.pos.get(i))).collect();
     // В альбоме оригинал подписывает только треки с другим составом исполнителей.
     if b.kind == NUMBERED {
@@ -992,13 +1024,15 @@ fn card_dp(kind: i32) -> f32 {
 }
 
 fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_rows: Range<usize>, scale: f32) {
+    let (shown_cards, shown_rows) = if b.kind == GRID { (&b.shown_cards()[shown_rows], 0..0) } else { (b.shown_cards(), shown_rows) };
     let Some(pb) = blocks.row_data(bi) else { return };
     let px = |dp: f32| ((dp * scale).round() as u32).clamp(1, 1000);
     IMAGES.with(|images| {
         if let Some(uri) = &b.image {
             let size = px(if b.kind == LIKES_HEAD { 84.0 } else { 420.0 });
-            let (m, url) = (blocks.clone(), api::pic(uri, size));
-            images.get(&url, size, move |img| {
+            let (m, url) = (Rc::downgrade(blocks), api::pic(uri, size));
+            images.get_cancellable(&url, size, move |img| {
+                let Some(m) = m.upgrade() else { return };
                 if let Some(mut row) = m.row_data(bi) {
                     row.image = img.clone();
                     m.set_row_data(bi, row);
@@ -1007,13 +1041,13 @@ fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_
         }
         let cards = pb.cards.clone();
         let size = px(card_dp(b.kind));
-        for (i, c) in b.shown_cards().iter().enumerate() {
+        for (i, c) in shown_cards.iter().enumerate() {
             if c.extra.starts_with("icon:") {
                 continue;
             }
             for (slot, uri) in c.covers.iter().filter(|u| !u.is_empty()).take(2).enumerate() {
                 let m = cards.clone();
-                images.get(&api::pic(uri, size), size, move |img| {
+                images.get_cancellable(&api::pic(uri, size), size, move |img| {
                     if let Some(mut row) = m.row_data(i) {
                         if slot == 0 {
                             row.cover = img.clone();
@@ -1030,7 +1064,7 @@ fn load_block_images(blocks: &Rc<VecModel<PBlock>>, bi: usize, b: &Block, shown_
         for (i, t) in b.tracks[shown_rows].iter().enumerate() {
             let Some(uri) = &t.cover else { continue };
             let m = rows.clone();
-            images.get(&api::pic(uri, size), size, move |img| {
+            images.get_cancellable(&api::pic(uri, size), size, move |img| {
                 if let Some(mut row) = m.row_data(i) {
                     row.cover = img.clone();
                     m.set_row_data(i, row);
@@ -1091,6 +1125,7 @@ fn landing_block(kind: &str, title: &str, more: bool, uri: &str, b: LBlock) -> B
             let more = Some(Key::Block(kind.to_string(), "/landing3/chart".into(), title.to_string()));
             return Block { pos, more, ..Block::tracks(title, b.tracks.into_iter().take(5).collect()) };
         }
+        "NON_MUSIC_CATEGORY" => Block::cards(CARDS, title, b.cards.into_iter().take(20).collect()),
         "DONATIONS" | "EDITORIAL_ARTISTS" => Block::cards(ARTISTS, title, b.cards),
         "EDITORIAL_PROMOTIONS" => Block::cards(BANNERS, title, b.cards),
         "SPECIAL" => match b.banner {

@@ -3281,6 +3281,56 @@ impl Ctx {
         }
     }
 
+    fn play_card(self: &Rc<Self>, block: &str, i: usize) {
+        let card = self.st.borrow().cards.get(block).and_then(|c| c.get(i).cloned());
+        let Some(c) = card else { return };
+        if let Some(id) = c.target.strip_prefix("artist:") {
+            if let Some(net) = self.st.borrow().net.clone() {
+                net.play_artist(&self.player, id, &c.title, None);
+            }
+            self.start();
+            return;
+        }
+        self.play_target(&c.target, &c.title);
+        self.start();
+    }
+
+    fn like_card(self: &Rc<Self>, block: &str, i: usize) {
+        let card = self.st.borrow().cards.get(block).and_then(|c| c.get(i).cloned());
+        let Some(c) = card else { return };
+        if let Some(id) = c.target.strip_prefix("artist:") {
+            let liked = !self.st.borrow().liked_artists.contains(id);
+            if liked {
+                self.st.borrow_mut().liked_artists.insert(id.to_string());
+                if let Some(d) = self.st.borrow_mut().disliked_artists.as_mut() {
+                    d.remove(id);
+                }
+            } else {
+                self.st.borrow_mut().liked_artists.remove(id);
+            }
+            let Some(net) = self.st.borrow().net.clone() else { return };
+            let (id, title) = (id.to_string(), c.title.clone());
+            std::thread::spawn(move || {
+                match net.api.like_entity(&net.uid, "artists", &id, !liked) {
+                    Ok(()) if liked => net.say(format!("{title} в коллекции")),
+                    Ok(()) => net.say(format!("{title} удалён из коллекции")),
+                    Err(e) => net.say(format!("Не удалось сохранить: {e}")),
+                }
+            });
+            return;
+        }
+        if let Some(id) = c.target.strip_prefix("album:") {
+            let title = c.title.clone();
+            let cover = c.covers.first().cloned();
+            self.toggle_album_like(id, &c.kind, &title, cover.as_deref());
+            return;
+        }
+        if c.target.starts_with("playlist:") {
+            let title = c.title.clone();
+            self.toggle_playlist_like(&c.target, &title);
+        }
+    }
+
     fn open_card(self: &Rc<Self>, block: &str, i: usize) {
         match block {
             "chart" => return self.navigate(Page::Chart, None, true),
@@ -5506,6 +5556,12 @@ fn register_extra(app: &App) {
             let Some(t) = c.st.borrow().results.get(i.max(0) as usize).cloned() else { return };
             c.like(t);
         })
+    });
+    app.on_play_search_history(|i| {
+        with_ctx(|c| c.play_card("search-history", i.max(0) as usize));
+    });
+    app.on_like_search_history(|i| {
+        with_ctx(|c| c.like_card("search-history", i.max(0) as usize));
     });
 
     app.on_artist_play(|| {

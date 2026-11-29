@@ -412,12 +412,13 @@ export component HistoryCardRow inherits TouchArea {
     in property <string> block;
     in property <int> index;
     callback play();
+    callback open();
+    callback like();
     height: 56px;
     property <bool> hot: root.has-hover;
     property <float> emphasis: hot ? 1 : 0;
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     mouse-cursor: MouseCursor.pointer;
-    clicked => { root.play(); }
     Rectangle {
         border-radius: Theme.radius-size-s;
         background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis);
@@ -457,6 +458,10 @@ export component HistoryCardRow inherits TouchArea {
         height: 38px;
         width: parent.width - 120px;
         spacing: 2px;
+        body-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.open(); }
+        }
         HorizontalLayout {
             height: 16px;
             spacing: 4px;
@@ -481,28 +486,35 @@ export component HistoryCardRow inherits TouchArea {
     }
     Rectangle {
         x: parent.width - 48px;
+        y: 8px;
         width: 40px;
         height: 40px;
         Icon {
             source: Icons.like-small;
             size: 20px;
-            colorize: Theme.controls-color-primary-text-enabled;
+            colorize: like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+            animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        }
+        like-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.like(); }
         }
     }
 }
 
-// История поиска: исполнитель (круглая аватарка, имя, лейбл, стрелка).
+// История поиска: исполнитель (круглая аватарка, имя, лейбл, like button).
 export component HistoryArtistRow inherits TouchArea {
     in property <CardItem> item;
     in property <string> block;
     in property <int> index;
     callback play();
+    callback open();
+    callback like();
     height: 56px;
     property <bool> hot: root.has-hover;
     property <float> emphasis: hot ? 1 : 0;
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     mouse-cursor: MouseCursor.pointer;
-    clicked => { root.play(); }
     Rectangle {
         border-radius: Theme.radius-size-s;
         background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis);
@@ -542,6 +554,10 @@ export component HistoryArtistRow inherits TouchArea {
         height: 38px;
         width: parent.width - 120px;
         spacing: 2px;
+        body-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.open(); }
+        }
         Text {
             text: item.title;
             overflow: elide;
@@ -558,12 +574,18 @@ export component HistoryArtistRow inherits TouchArea {
     }
     Rectangle {
         x: parent.width - 48px;
+        y: 8px;
         width: 40px;
         height: 40px;
         Icon {
-            source: Icons.arrow-right;
+            source: Icons.like-small;
             size: 20px;
-            colorize: Theme.controls-color-primary-text-enabled;
+            colorize: like-ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : Theme.controls-color-primary-text-enabled;
+            animate colorize { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        }
+        like-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.like(); }
         }
     }
 }

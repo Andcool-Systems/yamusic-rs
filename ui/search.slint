@@ -91,14 +91,18 @@ export component SearchPage inherits Rectangle {
                         item: c;
                         block: "search-history";
                         index: i;
-                        play => { App.open-card("search-history", i); }
+                        play => { App.play-search-history(i); }
+                        open => { App.open-card("search-history", i); }
+                        like => { App.like-search-history(i); }
                     }
                     if !c.round: HistoryCardRow {
                         width: parent.width;
                         item: c;
                         block: "search-history";
                         index: i;
-                        play => { App.open-card("search-history", i); }
+                        play => { App.play-search-history(i); }
+                        open => { App.open-card("search-history", i); }
+                        like => { App.like-search-history(i); }
                     }
                 }
             }

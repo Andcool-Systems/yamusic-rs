@@ -70,6 +70,7 @@ impl Ctx {
     fn show_history(self: &Rc<Self>, data: Arc<Data>) {
         let today = chrono::Local::now().date_naive();
         let (mut items, mut rows, mut ys, mut ends, mut tabs, mut tab_titles) = (vec![], vec![], vec![], vec![], vec![], vec![]);
+        let mut track_index = 0;
         let mut push = |r: HistRow, row: Row, h: f32| {
             ys.push(r.y);
             ends.push(r.y + h);
@@ -113,17 +114,22 @@ impl Ctx {
                     y += h + 12.0;
                 }
                 let album = g.kind == Kind::Album;
+                let group_y = y;
+                track_index = 0;
                 for (ti, t) in g.tracks.iter().enumerate() {
+                    let track_y = group_y + (ti / 2) as f32 * 56.0;
                     let row = HistRow {
                         kind: if album { 3 } else { 2 },
-                        y,
+                        y: track_y,
                         pos: t.position.map(|p| p.to_string()).unwrap_or_default().into(),
                         item: self.track_item(t),
+                        track_index: track_index as i32,
                         ..Default::default()
                     };
                     push(row, Row::Track(di, gi, ti), 56.0);
-                    y += 56.0;
+                    track_index += 1;
                 }
+                y += ((g.tracks.len() + 1) / 2) as f32 * 56.0;
             }
         }
         let model = Rc::new(VecModel::from(items));

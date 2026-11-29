@@ -26,7 +26,6 @@ struct HistState {
 
 thread_local! {
     static HS: RefCell<HistState> = RefCell::new(HistState { view: (0.0, 800.0), ..Default::default() });
-    static HIST_REFRESH: Timer = Timer::default();
 }
 
 /// Запас строк за краем экрана, в пикселях.
@@ -42,7 +41,9 @@ fn days(data: &Data) -> &[Day] {
 impl Ctx {
     pub(super) fn enter_history(self: &Rc<Self>) {
         if let Some(net) = self.st.borrow().net.clone() {
-            net.refresh("history");
+            if net.peek("history").is_some() {
+                net.refresh("history");
+            }
         }
         self.refresh_history();
     }
@@ -70,7 +71,6 @@ impl Ctx {
     fn show_history(self: &Rc<Self>, data: Arc<Data>) {
         let today = chrono::Local::now().date_naive();
         let (mut items, mut rows, mut ys, mut ends, mut tabs, mut tab_titles) = (vec![], vec![], vec![], vec![], vec![], vec![]);
-        let mut track_index ;
         let mut push = |r: HistRow, row: Row, h: f32| {
             ys.push(r.y);
             ends.push(r.y + h);
@@ -114,22 +114,17 @@ impl Ctx {
                     y += h + 12.0;
                 }
                 let album = g.kind == Kind::Album;
-                let group_y = y;
-                track_index = 0;
                 for (ti, t) in g.tracks.iter().enumerate() {
-                    let track_y = group_y + (ti / 2) as f32 * 56.0;
                     let row = HistRow {
                         kind: if album { 3 } else { 2 },
-                        y: track_y,
+                        y,
                         pos: t.position.map(|p| p.to_string()).unwrap_or_default().into(),
                         item: self.track_item(t),
-                        track_index,
                         ..Default::default()
                     };
                     push(row, Row::Track(di, gi, ti), 56.0);
-                    track_index += 1;
+                    y += 56.0;
                 }
-                y += g.tracks.len().div_ceil(2) as f32 * 56.0;
             }
         }
         let model = Rc::new(VecModel::from(items));
@@ -157,29 +152,6 @@ impl Ctx {
         HS.with(|h| {
             let view = h.borrow().view;
             *h.borrow_mut() = HistState { view: (0.0, view.1), ..Default::default() };
-        });
-        HIST_REFRESH.with(|t| {
-            // Stop any pending debounced refresh
-            t.stop();
-        });
-    }
-
-    pub(super) fn schedule_history_refresh(self: &Rc<Self>) {
-        let weak = self.ui.clone();
-        HIST_REFRESH.with(|t| {
-            t.start(TimerMode::SingleShot, Duration::from_secs(2), move || {
-                if let Some(ui) = weak.upgrade() {
-                    with_ctx(|c| {
-                        // Only refresh if still on History page and net is available
-                        if ui.global::<App>().get_page() == Page::History {
-                            if let Some(net) = c.st.borrow().net.clone() {
-                                net.refresh("history");
-                                c.refresh_history();
-                            }
-                        }
-                    })
-                }
-            });
         });
     }
 
@@ -254,9 +226,6 @@ impl Ctx {
             _ => (ListKind::Tracks, String::from("history")),
         };
         self.play_tracks(g.tracks.clone(), t, kind, &id, &g.title);
-        if let Some(net) = self.st.borrow().net.clone() {
-            net.refresh("history");
-        }
     }
 
     fn hist_like(self: &Rc<Self>, i: usize) {

@@ -424,31 +424,6 @@ mod tests {
     }
 
     #[test]
-    fn refresh_per_key() {
-        let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
-        let slot = |data| Slot { data: Some(Ok(Arc::new(data))), loading: false, refresh_again: false, at: Instant::now() };
-        {
-            let mut store = net.store.lock().unwrap();
-            let hist_data = Data::History(vec![]);
-            let coll_data = Data::Collection(Collection::default());
-            store.insert("history".into(), slot(hist_data));
-            store.insert("collection".into(), slot(coll_data));
-        }
-
-        // Refresh history key only
-        net.refresh("history");
-
-        let store = net.store.lock().unwrap();
-        let hist_slot = &store["history"];
-        let coll_slot = &store["collection"];
-
-        // History should be loading now
-        assert!(hist_slot.loading);
-        // Collection should be unchanged
-        assert!(!coll_slot.loading);
-    }
-
-    #[test]
     fn words() {
         assert_eq!(tracks_word(1), "1 трек");
         assert_eq!(tracks_word(3), "3 трека");

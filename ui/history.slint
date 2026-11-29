@@ -95,7 +95,6 @@ export component HistoryPage inherits Rectangle {
     // Прокрутка начинается под вкладками; первый день на 16px ниже.
     property <length> top: 125px;
     property <length> row-x: pad - 8px;
-    property <length> col-w: (root.width - 2 * root.pad - 24px) / 2;
 
     flick := Flickable {
         y: root.top;
@@ -129,8 +128,8 @@ export component HistoryPage inherits Rectangle {
                 open => { App.hist-open(idx); }
             }
             if r.kind == 2: TrackRow {
-                x: pad + mod(r.track-index, 2) * (root.col-w + 24px);
-                width: root.col-w;
+                x: root.row-x;
+                width: parent.width - root.row-x - 33px;
                 item: r.item;
                 block: "history";
                 index: idx;
@@ -138,8 +137,8 @@ export component HistoryPage inherits Rectangle {
                 like => { App.hist-like(idx); }
             }
             if r.kind == 3: AlbumTrackRow {
-                x: pad + mod(r.track-index, 2) * (root.col-w + 24px);
-                width: root.col-w;
+                x: root.row-x;
+                width: parent.width - root.row-x - 33px;
                 item: r.item;
                 pos: r.pos;
                 block: "history";
@@ -152,7 +151,7 @@ export component HistoryPage inherits Rectangle {
             y: 16px;
             height: 10 * 56px;
             Shimmer { x: root.pad; y: 0; width: 260px; height: 26px; border-radius: Theme.radius-size-s; }
-            for i in 8: Shimmer { x: root.pad + mod(i, 2) * (root.col-w + 24px); y: 52px + floor(i / 2) * 56px; width: 40px; height: 40px; border-radius: Theme.radius-size-s; }
+            for i in 8: Shimmer { x: root.pad; y: 52px + i * 56px; width: 40px; height: 40px; border-radius: Theme.radius-size-s; }
         }
     }
 

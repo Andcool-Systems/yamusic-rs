@@ -3,7 +3,7 @@
 use crate::api::{self, Api, Track};
 use crate::config::log;
 use crate::landing::{self, LBlock, LCard};
-use crate::player::{After, Cmd, ListKind, Player, Source};
+use crate::player::{After, Cmd, ListKind, Player, Shared, Source};
 use crate::{now, sys, App, Icons, PBlock, PCard, PPage, PRow, Pages, IMAGES};
 use serde_json::Value;
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, SharedString, VecModel};
@@ -161,6 +161,20 @@ impl PageData {
             out.extend(blocks.iter());
         }
         out
+    }
+
+    /// Треки, которые играет кнопка «Слушать».
+    fn tracks(&self) -> &[Track] {
+        let blocks = self.head.iter().chain(self.tabs.iter().flat_map(|t| &t.1));
+        blocks.filter(|b| matches!(b.kind, TRACKS | NUMBERED)).map(|b| b.tracks.as_slice()).next().unwrap_or_default()
+    }
+
+    /// Играет трек с этой страницы, у исполнителя — его волна.
+    fn is_playing(&self, now: &Shared) -> bool {
+        match &self.entity {
+            Entity::Artist(id) => matches!(&now.source, Source::Seed { station, .. } if station.strip_prefix("artist:") == Some(id)),
+            _ => now.track.as_ref().is_some_and(|now| self.tracks().iter().any(|t| t.id == now.id)),
+        }
     }
 
     fn visible_mut(&mut self, i: usize) -> Option<&mut Block> {
@@ -452,6 +466,14 @@ impl St {
         });
         pages.set_scroll(e.scroll);
         pages.set_shown(true);
+        self.sync_here(&self.player.state());
+    }
+
+    /// Играет ли открытая страница: на кнопке «Слушать» тогда пауза.
+    fn sync_here(&self, now: &Shared) {
+        let Some(ui) = self.ui.upgrade() else { return };
+        let here = self.top().and_then(|e| e.data.as_ref()).is_some_and(|d| d.is_playing(now));
+        ui.global::<Pages>().set_here(here);
     }
 
     fn top(&self) -> Option<&Entry> {
@@ -560,6 +582,11 @@ fn card(b: usize, i: usize) {
     if let Some((target, title)) = target {
         open_target(&target, &title);
     }
+}
+
+/// Сменился трек или источник.
+pub fn source_changed(now: &Shared) {
+    with(|s| s.sync_here(now));
 }
 
 /// Открыть страницу поверх волны или плеера: album:ID, artist:ID, playlists.
@@ -815,6 +842,7 @@ fn action(b: usize, n: i32) {
                     s.open(key);
                 }
             }
+            (2, _) if d.is_playing(&s.player.state()) => s.player.send(Cmd::PlayPause),
             (_, Entity::Artist(id)) if block.kind == WAVE || n == 2 => {
                 let name = d.title.clone();
                 s.player.send(Cmd::Wave(Source::Seed { station: format!("artist:{id}"), header: "Моя волна по исполнителю".into(), title: name }));
@@ -847,13 +875,7 @@ fn action(b: usize, n: i32) {
                 });
             }
             (2, _) => {
-                let tracks: Vec<Track> = d.visible().iter().find(|b| matches!(b.kind, TRACKS | NUMBERED)).map(|b| b.tracks.clone()).unwrap_or_default();
-                // Уже играет трек с этой страницы: кнопка ставит на паузу и снимает с неё.
-                let current = s.player.state().track.map(|t| t.id);
-                if current.is_some_and(|id| tracks.iter().any(|t| t.id == id)) {
-                    s.player.send(Cmd::PlayPause);
-                    return;
-                }
+                let tracks: Vec<Track> = d.tracks().to_vec();
                 let (kind, id, title) = s.list_source();
                 s.play(tracks, 0, kind, id, title);
             }
@@ -878,7 +900,7 @@ fn action(b: usize, n: i32) {
                 s.rebuild_block(b);
             }
             (6, _) => {
-                let tracks: Vec<Track> = d.visible().iter().find(|b| matches!(b.kind, TRACKS | NUMBERED)).map(|b| b.tracks.clone()).unwrap_or_default();
+                let tracks: Vec<Track> = d.tracks().to_vec();
                 crate::download::start(s.api.clone(), &d.title, tracks);
             }
             (3, Entity::Album(id)) => sys::share(&format!("https://music.yandex.ru/album/{id}")),

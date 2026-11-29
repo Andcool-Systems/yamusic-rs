@@ -487,6 +487,7 @@ fn sync(ui: &App, player: &Player, wave: &Rc<RefCell<Option<wave_gl::Wave>>>, qu
     let s = player.state();
     now::set_uid(&s.uid);
     now::track_changed(s.track.as_ref());
+    pages::source_changed(&s);
     let now = ui.global::<Now>();
     now.set_track_id(s.track.as_ref().map(|t| t.id.as_str()).unwrap_or("").into());
     now.set_playing(s.playing);

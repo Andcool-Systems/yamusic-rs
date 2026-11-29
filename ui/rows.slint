@@ -411,13 +411,13 @@ export component HistoryCardRow inherits TouchArea {
     in property <CardItem> item;
     in property <string> block;
     in property <int> index;
-    callback open();
+    callback play();
     height: 56px;
     property <bool> hot: root.has-hover;
     property <float> emphasis: hot ? 1 : 0;
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     mouse-cursor: MouseCursor.pointer;
-    clicked => { root.open(); }
+    clicked => { root.play(); }
     Rectangle {
         border-radius: Theme.radius-size-s;
         background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis);
@@ -432,6 +432,23 @@ export component HistoryCardRow inherits TouchArea {
         Rectangle {
             visible: root.emphasis > 0;
             background: Theme.surface-color-primary-enabled-entity.transparentize(1 - 0.8 * root.emphasis);
+            Rectangle { background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis); }
+        }
+        Path {
+            x: play-area.x; y: play-area.y;
+            width: play-area.width; height: play-area.height;
+            viewbox-width: 24; viewbox-height: 24;
+            commands: "M24 12C24 5.37258 18.6274 0 12 0C5.37258 0 0 5.37258 0 12C0 18.6274 5.37258 24 12 24C18.6274 24 24 18.6274 24 12Z"
+                + "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z";
+            fill: #fff.transparentize(1 - root.emphasis);
+            visible: root.emphasis > 0;
+            transform-scale: play-area.has-hover ? 1.05 : 1;
+            animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        }
+        play-area := TouchArea {
+            width: 24px; height: 24px;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.play(); }
         }
     }
     VerticalLayout {
@@ -451,7 +468,7 @@ export component HistoryCardRow inherits TouchArea {
                 font-weight: 500;
                 color: Theme.controls-color-primary-text-enabled-variant;
             }
-            if item.explicit: ExplicitMark { y: 1px; }
+            if item.explicit: ExplicitMark { y: -1px; }
             Rectangle { horizontal-stretch: 1; }
         }
         Text {
@@ -479,13 +496,13 @@ export component HistoryArtistRow inherits TouchArea {
     in property <CardItem> item;
     in property <string> block;
     in property <int> index;
-    callback open();
+    callback play();
     height: 56px;
     property <bool> hot: root.has-hover;
     property <float> emphasis: hot ? 1 : 0;
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     mouse-cursor: MouseCursor.pointer;
-    clicked => { root.open(); }
+    clicked => { root.play(); }
     Rectangle {
         border-radius: Theme.radius-size-s;
         background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis);
@@ -500,6 +517,23 @@ export component HistoryArtistRow inherits TouchArea {
         Rectangle {
             visible: root.emphasis > 0;
             background: Theme.surface-color-primary-enabled-entity.transparentize(1 - 0.8 * root.emphasis);
+            Rectangle { background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis); }
+        }
+        Path {
+            x: play-area.x; y: play-area.y;
+            width: play-area.width; height: play-area.height;
+            viewbox-width: 24; viewbox-height: 24;
+            commands: "M24 12C24 5.37258 18.6274 0 12 0C5.37258 0 0 5.37258 0 12C0 18.6274 5.37258 24 12 24C18.6274 24 24 18.6274 24 12Z"
+                + "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z";
+            fill: #fff.transparentize(1 - root.emphasis);
+            visible: root.emphasis > 0;
+            transform-scale: play-area.has-hover ? 1.05 : 1;
+            animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        }
+        play-area := TouchArea {
+            width: 24px; height: 24px;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.play(); }
         }
     }
     VerticalLayout {

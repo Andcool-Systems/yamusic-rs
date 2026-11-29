@@ -64,11 +64,14 @@ export component SearchPage inherits Rectangle {
             if !typing && App.search-tab == 1: Rectangle {
                 property <int> row-count: max(1, ceil(App.search-history.length / 2.0));
                 height: 44px + row-count * 56px + 20px;
-                if App.search-history.length > 0: BlockHeader {
+                if App.search-history.length > 0: Text {
                     x: 0;
                     y: 0;
                     text: T.t("История поиска");
-                    clicked => { App.open-card("search-history", 0); }
+                    font-family: "YS Music Headline";
+                    font-size: Theme.font-size-headline-m;
+                    font-weight: 700;
+                    color: Theme.controls-color-primary-text-enabled-variant;
                 }
                 if App.search-history.length == 0: Text {
                     x: 0;
@@ -79,8 +82,8 @@ export component SearchPage inherits Rectangle {
                     color: Theme.controls-color-primary-text-enabled;
                 }
                 for c[i] in App.search-history: Rectangle {
-                    x: mod(i, 2) * (col-w + 24px);
-                    y: 44px + floor(i / 2) * 56px;
+                    x: floor(i / row-count) * (col-w + 24px);
+                    y: 44px + mod(i, row-count) * 56px;
                     width: col-w;
                     height: 56px;
                     if c.round: HistoryArtistRow {
@@ -88,14 +91,14 @@ export component SearchPage inherits Rectangle {
                         item: c;
                         block: "search-history";
                         index: i;
-                        open => { App.open-card("search-history", i); }
+                        play => { App.open-card("search-history", i); }
                     }
                     if !c.round: HistoryCardRow {
                         width: parent.width;
                         item: c;
                         block: "search-history";
                         index: i;
-                        open => { App.open-card("search-history", i); }
+                        play => { App.open-card("search-history", i); }
                     }
                 }
             }

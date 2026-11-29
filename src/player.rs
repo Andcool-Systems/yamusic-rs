@@ -124,6 +124,10 @@ pub enum Cmd {
     /// Заново начать «Мою волну» с настройками (seeds `setting…`).
     TuneWave(Vec<String>),
     PlayList { source: Source, tracks: Vec<Track>, start: usize, after: After },
+    /// Запускает результат поиска или переключает паузу текущего трека.
+    /// `on_play` вызывается только при запуске или возобновлении.
+    #[cfg(not(target_os = "android"))]
+    PlaySearchResult { tracks: Vec<Track>, index: usize, on_play: Option<Box<dyn FnOnce() + Send>> },
     /// Перейти к треку из очереди (индекс в `upcoming`).
     Jump(usize),
     Repeat(Repeat),
@@ -1475,6 +1479,31 @@ impl Engine {
                 self.set_source(source);
                 self.advance(End::Skip);
             }
+            #[cfg(not(target_os = "android"))]
+            Cmd::PlaySearchResult { tracks, index, on_play } => {
+                let Some(track) = tracks.get(index) else { return };
+                // Во время загрузки флаг playing в UI не отличает паузу от ожидания аудио.
+                let accepted = if self.current.as_ref().is_some_and(|current| current.id == track.id) {
+                    let was_paused = self.paused;
+                    self.cmd(Cmd::PlayPause);
+                    was_paused && !self.paused
+                } else {
+                    let id = track.id.clone();
+                    let generation = self.gen;
+                    self.cmd(Cmd::PlayList {
+                        source: Source::List { kind: ListKind::Tracks, id: "search".into(), title: "Поиск".into() },
+                        tracks,
+                        start: index,
+                        after: After::Wave(Source::Wave),
+                    });
+                    if self.gen == generation { return; }
+                    self.resume();
+                    !self.paused && self.current.as_ref().is_some_and(|current| current.id == id)
+                };
+                if let Some(on_play) = on_play.filter(|_| accepted) {
+                    on_play();
+                }
+            }
             Cmd::Jump(i) => {
                 if i >= self.queue.len() {
                     return;
@@ -2424,6 +2453,30 @@ mod tests {
         // After fix, should have 0 or 1 job, not 2
         assert!(job_count <= 1, "should not queue second job for already-finalized listen");
     }
+}
+
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn search_result_feedback_follows_rapid_clicks_while_loading() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let track = crate::api::parse_track(&serde_json::json!({"id":1,"title":"Track"})).unwrap();
+    let (sent, events) = mpsc::channel();
+    let click = |engine: &mut Engine, at| {
+        let sent = sent.clone();
+        engine.cmd(Cmd::PlaySearchResult { tracks: vec![track.clone()], index: 0, on_play: Some(Box::new(move || sent.send(at).unwrap())) });
+    };
+    click(&mut engine, 1);
+    assert!(engine.sh().loading);
+    assert!(!engine.paused);
+    click(&mut engine, 2);
+    assert!(engine.paused);
+    assert!(engine.sh().loading);
+    click(&mut engine, 3);
+    assert!(!engine.paused);
+    click(&mut engine, 4);
+    assert!(engine.paused);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(engine.current.as_ref().unwrap().id, "1");
 }
 
 #[cfg(test)]

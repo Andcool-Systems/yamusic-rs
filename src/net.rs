@@ -314,7 +314,12 @@ impl Net {
         std::thread::spawn(move || loop {
             let res = fetch(&api, &uid, &key).map(Arc::new);
             if let Err(e) = &res {
-                log(format!("{key}: {e}"));
+                if key.starts_with("search:") {
+                    // И ключ кэша, и ошибка запроса могут содержать поисковый текст.
+                    log("search: request failed".to_string());
+                } else {
+                    log(format!("{key}: {e}"));
+                }
             }
             let mut st = store.lock().unwrap();
             let slot = st.entry(key.clone()).or_insert(Slot { data: None, loading: true, refresh_again: false, at: Instant::now() });

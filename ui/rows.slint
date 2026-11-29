@@ -33,6 +33,7 @@ export component TrackRow inherits TouchArea {
     // `/album/{id}/track/{id}` у `PodcastMeta` оригинала, а не ту же страницу.
     in property <bool> open-card;
     in property <bool> play-title;
+    in property <{ tracked: bool, x: length, y: length }> artist-hover-pointer;
     callback play();
     callback like();
     callback remove();
@@ -155,6 +156,11 @@ export component TrackRow inherits TouchArea {
         height: 18px;
         width: min(self.content-width, text-end - self.x - 8px);
         names: item.artist-names;
+        hover-pointer: {
+            tracked: root.artist-hover-pointer.tracked,
+            x: root.artist-hover-pointer.x - self.x,
+            y: root.artist-hover-pointer.y - self.y,
+        };
         clicked(i) => { App.row-open-artist(root.block, root.index, i); }
     }
     if root.has-best-mark: Best { x: like.x - 40px; y: 8px; }

@@ -68,7 +68,7 @@ impl Ctx {
         }
     }
 
-    fn playlist_card_action(self: &Rc<Self>, action: PlaylistCardAction, target: &str, title: &str, x: f32, y: f32) {
+    pub(super) fn playlist_card_action(self: &Rc<Self>, action: PlaylistCardAction, target: &str, title: &str, x: f32, y: f32) {
         if let Some((id, kind)) = album_parts(target) {
             let album = format!("album:{id}");
             match action {

@@ -8,6 +8,8 @@ import { BlockHeader } from "rows.slint";
 export component PlaylistCardActions inherits Rectangle {
     in property <string> target;
     in property <string> title;
+    callback play;
+    play => { App.playlist-card-action(PlaylistCardAction.play, root.target, root.title, 0px, 0px); }
     property <PlaylistCardState> state: App.playlist-card-state(target, App.playlist-card-revision);
     border-radius: Theme.radius-size-l;
     background: #00000059;
@@ -17,7 +19,7 @@ export component PlaylistCardActions inherits Rectangle {
         y: parent.height - self.height - 12px;
         diameter: 48px;
         icon: Icons.play-xxs;
-        clicked => { App.playlist-card-action(PlaylistCardAction.play, root.target, root.title, 0px, 0px); }
+        clicked => { root.play(); }
     }
     CircleButton {
         x: parent.width - self.width - 12px;
@@ -81,6 +83,14 @@ export component CardTile inherits Rectangle {
     in property <length> size: 191px;
     in property <bool> mix;
     callback clicked;
+    callback play;
+    play => {
+        if root.item.playlist-target == "" {
+            root.clicked();
+        } else {
+            App.playlist-card-action(PlaylistCardAction.play, root.item.playlist-target, root.item.title, 0px, 0px);
+        }
+    }
     width: size;
     height: mix ? size + 32px : size + 8px + 18px + (item.subtitle != "" ? 18px : 0) + (item.year != "" || item.likes != "" ? 18px : 0);
 
@@ -193,18 +203,13 @@ export component CardTile inherits Rectangle {
             height: root.size;
             target: root.item.playlist-target;
             title: root.item.title;
+            play => { root.play(); }
         }
         if ta.has-hover && !root.mix && (root.item.round || root.item.playlist-target == ""): CardPlay {
             y: 0px;
             height: root.size;
             round: root.item.round;
-            clicked => {
-                if root.item.playlist-target == "" {
-                    root.clicked();
-                } else {
-                    App.playlist-card-action(PlaylistCardAction.play, root.item.playlist-target, root.item.title, 0px, 0px);
-                }
-            }
+            clicked => { root.play(); }
         }
     }
 }
@@ -273,6 +278,15 @@ export component Shelf inherits Rectangle {
             mix: root.mix;
             item: root.items[i];
             clicked => { App.open-card(root.block, i); }
+            play => {
+                if root.block == "sr-artists" || root.block == "sr-albums" {
+                    App.play-result-card(root.block, i);
+                } else if self.item.playlist-target == "" {
+                    self.clicked();
+                } else {
+                    App.playlist-card-action(PlaylistCardAction.play, self.item.playlist-target, self.item.title, 0px, 0px);
+                }
+            }
         }
     }
 }

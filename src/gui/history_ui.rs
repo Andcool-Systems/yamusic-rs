@@ -70,7 +70,7 @@ impl Ctx {
     fn show_history(self: &Rc<Self>, data: Arc<Data>) {
         let today = chrono::Local::now().date_naive();
         let (mut items, mut rows, mut ys, mut ends, mut tabs, mut tab_titles) = (vec![], vec![], vec![], vec![], vec![], vec![]);
-        let mut track_index = 0;
+        let mut track_index ;
         let mut push = |r: HistRow, row: Row, h: f32| {
             ys.push(r.y);
             ends.push(r.y + h);

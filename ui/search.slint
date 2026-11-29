@@ -96,6 +96,11 @@ export component SearchPage inherits TouchArea {
                         block: "search-history";
                         index: i;
                         play-title: true;
+                        artist-hover-pointer: {
+                            tracked: true,
+                            x: parent.pointer-x,
+                            y: parent.row-hot && root.mouse-y >= header-h - 24px ? parent.pointer-y : -1px,
+                        };
                         play => { App.play-search-history(i); }
                         like => { App.like-search-history(i); }
                     }

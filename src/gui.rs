@@ -3,6 +3,7 @@
 slint::include_modules!();
 
 mod album_about;
+mod covers;
 mod history_ui;
 mod keys;
 mod landing_ui;
@@ -19,6 +20,7 @@ use crate::images::Images;
 use crate::net::{tracks_word, Data, ListData, Net};
 use crate::player::{After, Cmd, ListKind, Loudness, Player, Repeat, Source, Status};
 use crate::sys;
+use covers::CoverModel;
 use slint::winit_030::{winit, WinitWindowAccessor};
 use slint::{Color, ComponentHandle, Image, Model, ModelRc, Rgba8Pixel, SharedPixelBuffer, SharedString, Timer, TimerMode, VecModel};
 use std::cell::{Cell, RefCell};
@@ -181,6 +183,7 @@ struct Ctx {
     discord: Arc<crate::discord::Discord>,
     images: Images,
     tracks: Rc<VecModel<TrackItem>>,
+    list_covers: RefCell<covers::Recent>,
     st: RefCell<State>,
 }
 
@@ -624,6 +627,8 @@ impl Ctx {
         if page != Page::List {
             self.images.cancel_pending();
         }
+        let size = ui.window().size();
+        self.images.set_screen(size.width, size.height);
         app.set_menu_open(false);
         app.set_page(page);
         app.set_hint_open(false);
@@ -944,13 +949,20 @@ impl Ctx {
     fn load_cover<T: Clone + 'static>(&self, model: &Rc<VecModel<T>>, i: usize, uri: Option<&str>, css: f32, set: fn(&mut T, Image)) {
         let Some(uri) = uri else { return };
         let size = self.size_for(css);
-        let m = model.clone();
+        let m = Rc::downgrade(model);
         self.images.get(&crate::api::pic(uri, size), size, move |img| {
+            let Some(m) = m.upgrade() else { return };
             if let Some(mut row) = m.row_data(i) {
                 set(&mut row, img.clone());
                 m.set_row_data(i, row);
             }
         });
+    }
+
+    /// Обложка строки `CoverModel`: сторона `css` — в пикселях макета.
+    fn cover<T>(&self, uri: Option<&str>, css: f32, set: fn(&mut T, Image)) -> Option<covers::Cover<T>> {
+        let px = self.size_for(css);
+        uri.filter(|u| !u.is_empty()).map(|u| covers::Cover { url: crate::api::pic(u, px), px, set })
     }
 
     fn show_likes_preview(&self, c: &Collection) {
@@ -1021,19 +1033,18 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_playlist_tab(tab as i32);
-        let model = Rc::new(VecModel::from(
-            pls.iter()
-                .map(|p| CardItem {
+        let rows = pls
+            .iter()
+            .map(|p| {
+                let item = CardItem {
                     title: p.title.clone().into(),
                     playlist_target: format!("playlist:{}:{}", p.uid, p.kind).into(),
                     ..Default::default()
-                })
-                .collect::<Vec<_>>(),
-        ));
-        app.set_playlists(ModelRc::from(model.clone()));
-        for (i, p) in pls.iter().enumerate() {
-            self.load_cover(&model, i, p.covers.first().map(|s| s.as_str()), 186.0, |r, img| r.cover = img);
-        }
+                };
+                (item, self.cover(p.covers.first().map(|s| s.as_str()), 186.0, |r: &mut CardItem, img| r.cover = img).into_iter().collect())
+            })
+            .collect();
+        app.set_playlists(ModelRc::from(CoverModel::new(&self.images, rows)));
         self.st.borrow_mut().playlists = pls;
     }
 
@@ -1045,16 +1056,14 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         app.set_album_tab(tab as i32);
-        let model = Rc::new(VecModel::from(
-            albums
-                .iter()
-                .map(|a| CardItem { title: a.title.clone().into(), subtitle: a.artists.clone().into(), ..Default::default() })
-                .collect::<Vec<_>>(),
-        ));
-        app.set_albums(ModelRc::from(model.clone()));
-        for (i, a) in albums.iter().enumerate() {
-            self.load_cover(&model, i, a.cover.as_deref(), 186.0, |r, img| r.cover = img);
-        }
+        let rows = albums
+            .iter()
+            .map(|a| {
+                let item = CardItem { title: a.title.clone().into(), subtitle: a.artists.clone().into(), ..Default::default() };
+                (item, self.cover(a.cover.as_deref(), 186.0, |r: &mut CardItem, img| r.cover = img).into_iter().collect())
+            })
+            .collect();
+        app.set_albums(ModelRc::from(CoverModel::new(&self.images, rows)));
         self.st.borrow_mut().albums = albums;
     }
 
@@ -1341,6 +1350,11 @@ impl Ctx {
 
     fn request_cover(self: &Rc<Self>, i: usize) {
         let Some(row) = self.tracks.row_data(i) else { return };
+        let far = self.list_covers.borrow_mut().touch(i);
+        if let Some((far, mut row)) = far.and_then(|far| Some((far, self.tracks.row_data(far)?))) {
+            row.cover = Image::default();
+            self.tracks.set_row_data(far, row);
+        }
         if row.cover.size().width > 0 {
             return;
         }
@@ -1348,7 +1362,7 @@ impl Ctx {
         let size = self.size_for(40.0);
         let Some(url) = t.cover_url(size) else { return };
         let model = self.tracks.clone();
-        self.images.get_cancellable(&url, size, move |img| {
+        self.images.get_shown(&url, size, move |img| {
             with_ctx(|c| {
                 if c.view_track(i).is_some_and(|x| x.id == t.id) {
                     if let Some(mut row) = model.row_data(i) {
@@ -2177,6 +2191,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         discord,
         images: Images::new(lite),
         tracks,
+        list_covers: Default::default(),
         st: RefCell::new(State {
             cfg,
             dark,
@@ -3179,27 +3194,30 @@ impl Ctx {
     // ---------- карточки ----------
 
     fn card_model(self: &Rc<Self>, block: &str, cards: &[Card], css: f32) -> ModelRc<CardItem> {
-        let items: Vec<CardItem> = cards
+        let rows = cards
             .iter()
-            .map(|c| CardItem {
-                title: c.title.clone().into(),
-                playlist_target: playlist_cards::card_target(&c.target, &c.kind),
-                subtitle: c.subtitle.clone().into(),
-                round: c.round,
-                year: c.year.clone().into(),
-                likes: c.likes.map(group_digits).unwrap_or_default().into(),
-                explicit: c.explicit,
-                ..Default::default()
+            .map(|c| {
+                let item = CardItem {
+                    title: c.title.clone().into(),
+                    playlist_target: playlist_cards::card_target(&c.target, &c.kind),
+                    subtitle: c.subtitle.clone().into(),
+                    round: c.round,
+                    year: c.year.clone().into(),
+                    likes: c.likes.map(group_digits).unwrap_or_default().into(),
+                    explicit: c.explicit,
+                    ..Default::default()
+                };
+                let uri = |i: usize| c.covers.get(i).map(|s| s.as_str());
+                let pics = [
+                    self.cover(uri(0), css, |r: &mut CardItem, img| r.cover = img),
+                    self.cover(uri(1), css * 0.6, |r: &mut CardItem, img| r.cover2 = img),
+                    self.cover(uri(2), css * 0.6, |r: &mut CardItem, img| r.cover3 = img),
+                ];
+                (item, pics.into_iter().flatten().collect())
             })
             .collect();
-        let model = Rc::new(VecModel::from(items));
-        for (i, c) in cards.iter().enumerate() {
-            self.load_cover(&model, i, c.covers.first().map(|s| s.as_str()), css, |r, img| r.cover = img);
-            self.load_cover(&model, i, c.covers.get(1).map(|s| s.as_str()), css * 0.6, |r, img| r.cover2 = img);
-            self.load_cover(&model, i, c.covers.get(2).map(|s| s.as_str()), css * 0.6, |r, img| r.cover3 = img);
-        }
         self.st.borrow_mut().cards.insert(block.to_string(), cards.to_vec());
-        ModelRc::from(model)
+        ModelRc::from(CoverModel::new(&self.images, rows))
     }
 
     fn track_model(self: &Rc<Self>, tracks: &[Track]) -> ModelRc<TrackItem> {
@@ -5010,7 +5028,10 @@ impl Ctx {
             Page::Grid => {
                 st.cards.remove("label-releases");
                 st.cards.remove("label-artists");
+                st.cards.remove("grid");
+                st.grid.clear();
                 drop(st);
+                app.set_grid_cards(ModelRc::default());
                 app.set_grid_label_releases(ModelRc::default());
                 app.set_grid_label_artists(ModelRc::default());
             }

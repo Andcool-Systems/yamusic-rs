@@ -1,6 +1,7 @@
 //! «Для вас и Тренды», «Концерты», «Книги и подкасты» и чарт: блоки из скелета
 //! складываются в одну модель, каждый блок заполняется, когда приходят его данные.
 
+use super::covers::Cover;
 use super::*;
 use crate::landing::{BlockDef, LBlock as Block, LCard as Card2};
 use crate::net::group_digits;
@@ -315,11 +316,28 @@ impl Ctx {
             _ => (191.0, 0.0),
         };
         let concert = def.kind.starts_with("CONCERTS") || def.kind == "VIEWED_CONCERTS";
-        let rows: Vec<LCard> = cards
+        let second = match def.kind.as_str() {
+            "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES" => Some(0),
+            "ALBUM_PROMO" | "LIKES_AND_HISTORY" | "MIXES_MUSIC" | "MIXES_GRID" => Some(1),
+            _ => None,
+        };
+        let pics = |c: &Card2| -> Vec<Cover<LCard>> {
+            let uri = |i: usize| c.covers.get(i).map(|s| s.as_str());
+            // Новый релиз: [фото исполнителя, обложка альбома].
+            let main = uri(matches!(def.kind.as_str(), "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES") as usize);
+            let mut main = self.cover(main, css, |r: &mut LCard, img| r.cover = img);
+            if let (true, Some(m), Some(u)) = (concert, &mut main, c.covers.first()) {
+                m.url = crate::api::pic(u, afisha_size(m.px));
+            }
+            let cover2 = second.and_then(|i| self.cover(uri(i), css2, |r: &mut LCard, img| r.cover2 = img));
+            let cover3 = if def.kind == "LIKES_AND_HISTORY" { self.cover(uri(2), css2, |r: &mut LCard, img| r.cover3 = img) } else { None };
+            [main, cover2, cover3].into_iter().flatten().collect()
+        };
+        let rows = cards
             .iter()
             .map(|c| {
                 let (month, day, weekday) = c.date.clone().unwrap_or_default();
-                LCard {
+                let item = LCard {
                     title: c.title.clone().into(),
                     playlist_target: playlist_cards::card_target(&c.target, &c.kind),
                     subtitle: c.subtitle.clone().into(),
@@ -337,43 +355,11 @@ impl Ctx {
                     pos: if c.pos > 0 { c.pos.to_string().into() } else { SharedString::new() },
                     trend: c.trend,
                     ..Default::default()
-                }
+                };
+                (item, pics(c))
             })
             .collect();
-        let cards_model = Rc::new(VecModel::from(rows));
-        for (k, c) in cards.iter().enumerate() {
-            let main = match def.kind.as_str() {
-                // Новый релиз: [фото исполнителя, обложка альбома].
-                "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES" => c.covers.get(1),
-                _ => c.covers.first(),
-            };
-            if concert {
-                if let Some(u) = main.filter(|u| !u.is_empty()) {
-                    let px = (css * self.ui().window().scale_factor()).round() as u32;
-                    let size = afisha_size(px);
-                    let m = cards_model.clone();
-                    self.images.get_cancellable(&crate::api::pic(u, size), px, move |img| {
-                        if let Some(mut r) = m.row_data(k) {
-                            r.cover = img.clone();
-                            m.set_row_data(k, r);
-                        }
-                    });
-                }
-                continue;
-            }
-            self.load_cover(&cards_model, k, main.map(|s| s.as_str()).filter(|s| !s.is_empty()), css, |r, img| r.cover = img);
-            let second = match def.kind.as_str() {
-                "NEW_RELEASES" | "EDITORIAL_NEW_RELEASES" => c.covers.first(),
-                "ALBUM_PROMO" | "LIKES_AND_HISTORY" | "MIXES_MUSIC" | "MIXES_GRID" => c.covers.get(1),
-                _ => None,
-            };
-            if css2 > 0.0 {
-                self.load_cover(&cards_model, k, second.map(|s| s.as_str()).filter(|s| !s.is_empty()), css2, |r, img| r.cover2 = img);
-            }
-            if def.kind == "LIKES_AND_HISTORY" {
-                self.load_cover(&cards_model, k, c.covers.get(2).map(|s| s.as_str()), css2, |r, img| r.cover3 = img);
-            }
-        }
+        let cards_model = CoverModel::new(&self.images, rows);
 
         let tabs_model = Rc::new(VecModel::from(tabs.iter().map(|t| LTab { title: t.0.clone().into(), ..Default::default() }).collect::<Vec<_>>()));
         for (k, t) in tabs.iter().enumerate() {

@@ -246,13 +246,15 @@ export component Shelf inherits Rectangle {
         height: card-h;
         property <length> shift: -root.first * (root.size + root.gap);
         animate shift { duration: App.motion ? 300ms : 0ms; easing: ease-out; }
-        for c[i] in root.items: CardTile {
+        // Первая карточка на виду, и во время прокрутки тоже.
+        property <int> from: clamp(floor(-shift / (root.size + root.gap)), 0, max(0, root.items.length - 1));
+        for k in min(root.items.length - row.from, root.fit + 2): CardTile {
+            property <int> i: row.from + k;
             x: row.shift + i * (root.size + root.gap);
             y: 0;
             size: root.size;
             mix: root.mix;
-            item: c;
-            visible: self.x + self.width > -1px && self.x < root.width + 1px;
+            item: root.items[i];
             clicked => { App.open-card(root.block, i); }
         }
     }

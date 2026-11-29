@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Shimmer, NavArrows, Field, ScrollBar } from "widgets.slint";
 import { T, App, ChartRow } from "state.slint";
-import { TrackRow, BlockHeader, Tab, ChartLine } from "rows.slint";
+import { TrackRow, BlockHeader, Tab, ChartLine, HistoryCardRow, HistoryArtistRow } from "rows.slint";
 import { Shelf, CarouselArrow } from "shelf.slint";
 
 // Строка чарта: место и стрелка слева, дальше обычная строка трека.
@@ -61,14 +61,43 @@ export component SearchPage inherits Rectangle {
             }
 
             // История
-            if !typing && App.search-tab == 1: VerticalLayout {
+            if !typing && App.search-tab == 1: Rectangle {
+                property <int> row-count: max(1, ceil(App.search-history.length / 2.0));
+                height: 44px + row-count * 56px + 20px;
+                if App.search-history.length > 0: BlockHeader {
+                    x: 0;
+                    y: 0;
+                    text: T.t("История поиска");
+                    clicked => { App.open-card("search-history", 0); }
+                }
                 if App.search-history.length == 0: Text {
+                    x: 0;
+                    y: 0;
                     text: T.t("Здесь появится то, что вы искали");
                     font-size: Theme.font-size-label-m;
                     font-weight: 500;
                     color: Theme.controls-color-primary-text-enabled;
                 }
-                Shelf { title: T.t("История поиска"); block: "search-history"; items: App.search-history; size: 186px; arrows: false; }
+                for c[i] in App.search-history: Rectangle {
+                    x: mod(i, 2) * (col-w + 24px);
+                    y: 44px + floor(i / 2) * 56px;
+                    width: col-w;
+                    height: 56px;
+                    if c.round: HistoryArtistRow {
+                        width: parent.width;
+                        item: c;
+                        block: "search-history";
+                        index: i;
+                        open => { App.open-card("search-history", i); }
+                    }
+                    if !c.round: HistoryCardRow {
+                        width: parent.width;
+                        item: c;
+                        block: "search-history";
+                        index: i;
+                        open => { App.open-card("search-history", i); }
+                    }
+                }
             }
 
             // Результаты по запросу

@@ -2,7 +2,7 @@
 
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, ArtistLinks, ExplicitMark } from "widgets.slint";
-import { App, TrackItem, ChartRow } from "state.slint";
+import { App, TrackItem, ChartRow, CardItem } from "state.slint";
 
 // Строка трека: обложка 40, название и исполнитель 14/500, лайк 40 и длительность справа.
 // По краям отступ 8px внутри подсветки, как padding-inline у CommonTrack оригинала.
@@ -402,5 +402,134 @@ export component AlbumTrackRow inherits Rectangle {
         font-size: Theme.font-size-label-m;
         font-weight: 500;
         color: Theme.controls-color-primary-text-enabled;
+    }
+}
+
+// История поиска: карточка альбома, плейлиста или трека (не исполнителя).
+// Обложка 40, название, исполнитель/год, лайк справа.
+export component HistoryCardRow inherits TouchArea {
+    in property <CardItem> item;
+    in property <string> block;
+    in property <int> index;
+    callback open();
+    height: 56px;
+    property <bool> hot: root.has-hover;
+    property <float> emphasis: hot ? 1 : 0;
+    animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+    mouse-cursor: MouseCursor.pointer;
+    clicked => { root.open(); }
+    Rectangle {
+        border-radius: Theme.radius-size-s;
+        background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis);
+    }
+    Cover {
+        x: 8px;
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        radius: Theme.radius-size-xs;
+        source: item.cover;
+        Rectangle {
+            visible: root.emphasis > 0;
+            background: Theme.surface-color-primary-enabled-entity.transparentize(1 - 0.8 * root.emphasis);
+        }
+    }
+    VerticalLayout {
+        x: 60px;
+        y: 9px;
+        height: 38px;
+        width: parent.width - 120px;
+        spacing: 2px;
+        HorizontalLayout {
+            height: 16px;
+            spacing: 4px;
+            Text {
+                text: item.title;
+                overflow: elide;
+                horizontal-stretch: 0;
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+                color: Theme.controls-color-primary-text-enabled-variant;
+            }
+            if item.explicit: ExplicitMark { y: 1px; }
+            Rectangle { horizontal-stretch: 1; }
+        }
+        Text {
+            text: item.subtitle != "" ? item.subtitle : item.year;
+            overflow: elide;
+            font-size: Theme.font-size-label-m;
+            font-weight: 500;
+            color: Theme.controls-color-primary-text-enabled;
+        }
+    }
+    Rectangle {
+        x: parent.width - 48px;
+        width: 40px;
+        height: 40px;
+        Icon {
+            source: Icons.like-small;
+            size: 20px;
+            colorize: Theme.controls-color-primary-text-enabled;
+        }
+    }
+}
+
+// История поиска: исполнитель (круглая аватарка, имя, лейбл, стрелка).
+export component HistoryArtistRow inherits TouchArea {
+    in property <CardItem> item;
+    in property <string> block;
+    in property <int> index;
+    callback open();
+    height: 56px;
+    property <bool> hot: root.has-hover;
+    property <float> emphasis: hot ? 1 : 0;
+    animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+    mouse-cursor: MouseCursor.pointer;
+    clicked => { root.open(); }
+    Rectangle {
+        border-radius: Theme.radius-size-s;
+        background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis);
+    }
+    Cover {
+        x: 8px;
+        y: 8px;
+        width: 40px;
+        height: 40px;
+        round: true;
+        source: item.cover;
+        Rectangle {
+            visible: root.emphasis > 0;
+            background: Theme.surface-color-primary-enabled-entity.transparentize(1 - 0.8 * root.emphasis);
+        }
+    }
+    VerticalLayout {
+        x: 60px;
+        y: 9px;
+        height: 38px;
+        width: parent.width - 120px;
+        spacing: 2px;
+        Text {
+            text: item.title;
+            overflow: elide;
+            font-size: Theme.font-size-label-m;
+            font-weight: 500;
+            color: Theme.controls-color-primary-text-enabled-variant;
+        }
+        Text {
+            text: "Исполнитель";
+            font-size: Theme.font-size-label-m;
+            font-weight: 500;
+            color: Theme.controls-color-primary-text-enabled;
+        }
+    }
+    Rectangle {
+        x: parent.width - 48px;
+        width: 40px;
+        height: 40px;
+        Icon {
+            source: Icons.arrow-right;
+            size: 20px;
+            colorize: Theme.controls-color-primary-text-enabled;
+        }
     }
 }

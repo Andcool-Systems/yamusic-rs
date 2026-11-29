@@ -6078,6 +6078,73 @@ fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls()
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(250));
         assert_eq!(crop(300, 308, 1, 1), hot);
     }
+    let mut hover_failures = Vec::new();
+    for (name, point, rest, region) in [
+        ("track heart", (643.0, 332.0), (430.0, 324.0), (633, 321, 20, 22)),
+        ("track menu", (706.0, 332.0), (430.0, 324.0), (696, 321, 20, 22)),
+        ("track play scale", (277.0, 332.0), (260.0, 332.0), (260, 316, 34, 32)),
+        ("track title", (315.0, 321.0), (430.0, 321.0), (309, 313, 90, 18)),
+        ("album title", (315.0, 265.0), (430.0, 265.0), (309, 257, 90, 20)),
+        ("artist title", (824.0, 265.0), (939.0, 265.0), (818, 257, 90, 22)),
+        ("album cover play scale", (260.0, 276.0), (430.0, 276.0), (260, 260, 34, 32)),
+        ("artist cover play scale", (769.0, 276.0), (939.0, 276.0), (769, 260, 34, 32)),
+    ] {
+        let capture = || crop(region.0, region.1, region.2, region.3);
+        move_to(rest.0, rest.1);
+        settle();
+        let normal = capture();
+        move_to(point.0, point.1);
+        let hovered = capture();
+        if hovered == normal {
+            hover_failures.push(format!("{name}: no hover on entry"));
+        }
+        settle();
+        if capture() != hovered {
+            hover_failures.push(format!("{name}: hover changed at rest"));
+        }
+        refresh_history();
+        settle();
+        if capture() != hovered {
+            hover_failures.push(format!("{name}: hover changed after replacement"));
+        }
+        move_to(rest.0, rest.1);
+        settle();
+        if capture() != normal {
+            hover_failures.push(format!("{name}: hover did not clear on transfer"));
+        }
+    }
+    app.set_motion(true);
+    for (name, x) in [("album", 271), ("artist", 780)] {
+        let play_pixel = || crop(x, 270, 1, 1)[0].r;
+        move_to(248.0, 247.0);
+        settle();
+        let hidden = play_pixel();
+        move_to(x as f32 + 6.0, 276.0);
+        let _ = play_pixel();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(120));
+        let fading_in = play_pixel();
+        settle();
+        let visible = play_pixel();
+        refresh_history();
+        settle();
+        if play_pixel() != visible {
+            hover_failures.push(format!("{name}: Play did not stay visible after replacement"));
+        }
+        move_to(248.0, 247.0);
+        let _ = play_pixel();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(120));
+        let fading_out = play_pixel();
+        settle();
+        if !(hidden < fading_in && fading_in < visible
+            && hidden < fading_out && fading_out < visible && play_pixel() == hidden)
+        {
+            hover_failures.push(format!("{name}: Play fade pixels: {hidden}, {fading_in}, {visible}, {fading_out}, {}", play_pixel()));
+        }
+    }
+    app.set_motion(false);
+    move_to(706.0, 332.0);
+    assert!(hover_failures.is_empty(), "{}", hover_failures.join("\n"));
+
     let unliked = crop(633, 321, 20, 22);
     let other_unliked = crop(1142, 321, 20, 22);
     app.set_likes_revision(1);

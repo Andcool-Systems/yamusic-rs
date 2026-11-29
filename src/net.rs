@@ -316,7 +316,7 @@ impl Net {
             if let Err(e) = &res {
                 if key.starts_with("search:") {
                     // И ключ кэша, и ошибка запроса могут содержать поисковый текст.
-                    log("search: request failed".to_string());
+                    log("search: request failed");
                 } else {
                     log(format!("{key}: {e}"));
                 }

@@ -86,27 +86,28 @@ export component SearchPage inherits TouchArea {
                     y: 44px + mod(i, row-count) * 56px;
                     width: col-w;
                     height: 56px;
-                    property <length> pointer-x: root.mouse-x + root.absolute-position.x - self.absolute-position.x;
-                    property <length> pointer-y: root.mouse-y + root.absolute-position.y - self.absolute-position.y;
-                    property <bool> row-hot: root.has-hover && pointer-x >= 0px && pointer-x < self.width && pointer-y >= 0px && pointer-y < self.height;
+                    property <length> pointer-x: root.mouse-x + root.absolute-position.x;
+                    property <length> pointer-y: root.mouse-y + root.absolute-position.y;
+                    property <bool> row-hot: root.has-hover
+                        && root.mouse-x >= 0px && root.mouse-x < root.width
+                        && root.mouse-y >= header-h - 24px && root.mouse-y < root.height
+                        && pointer-x >= self.absolute-position.x && pointer-x < self.absolute-position.x + self.width
+                        && pointer-y >= self.absolute-position.y && pointer-y < self.absolute-position.y + self.height;
                     if c.track.id != "": TrackRow {
                         width: parent.width;
                         hot: parent.row-hot;
+                        hover-pointer: { tracked: true, active: parent.row-hot, x: parent.pointer-x, y: parent.pointer-y };
                         item: c.track;
                         block: "search-history";
                         index: i;
                         play-title: true;
-                        artist-hover-pointer: {
-                            tracked: true,
-                            x: parent.pointer-x,
-                            y: parent.row-hot && root.mouse-y >= header-h - 24px ? parent.pointer-y : -1px,
-                        };
                         play => { App.play-search-history(i); }
                         like => { App.like-search-history(i); }
                     }
                     if c.track.id == "" && c.round: HistoryArtistRow {
                         width: parent.width;
                         hot: parent.row-hot;
+                        hover-pointer: { tracked: true, active: parent.row-hot, x: parent.pointer-x, y: parent.pointer-y };
                         item: c;
                         play => { App.play-search-history(i); }
                         open => { App.open-card("search-history", i); }
@@ -114,6 +115,7 @@ export component SearchPage inherits TouchArea {
                     if c.track.id == "" && !c.round: HistoryCardRow {
                         width: parent.width;
                         hot: parent.row-hot;
+                        hover-pointer: { tracked: true, active: parent.row-hot, x: parent.pointer-x, y: parent.pointer-y };
                         item: c;
                         play => { App.play-search-history(i); }
                         open => { App.open-card("search-history", i); }

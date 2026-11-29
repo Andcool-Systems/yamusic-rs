@@ -123,13 +123,13 @@ impl Ctx {
                         y: track_y,
                         pos: t.position.map(|p| p.to_string()).unwrap_or_default().into(),
                         item: self.track_item(t),
-                        track_index: track_index as i32,
+                        track_index,
                         ..Default::default()
                     };
                     push(row, Row::Track(di, gi, ti), 56.0);
                     track_index += 1;
                 }
-                y += ((g.tracks.len() + 1) / 2) as f32 * 56.0;
+                y += g.tracks.len().div_ceil(2) as f32 * 56.0;
             }
         }
         let model = Rc::new(VecModel::from(items));

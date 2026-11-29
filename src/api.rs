@@ -801,6 +801,7 @@ pub fn album_card(a: &Album) -> Card {
         explicit: false,
         target: format!("album:{}", a.id),
         kind: a.kind.clone(),
+        track: None,
     }
 }
 
@@ -815,6 +816,7 @@ pub fn playlist_card(p: &Playlist) -> Card {
         explicit: false,
         target: format!("playlist:{}:{}", p.uid, p.kind),
         kind: String::new(),
+        track: None,
     }
 }
 
@@ -829,6 +831,7 @@ pub fn artist_card(a: &Artist) -> Card {
         explicit: false,
         target: format!("artist:{}", a.id),
         kind: String::new(),
+        track: None,
     }
 }
 
@@ -851,6 +854,7 @@ fn release_card(v: &Value) -> Option<Card> {
         explicit: false,
         target: format!("album:{}", a.id),
         kind: a.kind.clone(),
+        track: None,
     })
 }
 
@@ -932,6 +936,8 @@ pub struct Card {
     pub target: String,
     /// Тип альбома (`podcast`, `audiobook`, …), у остальных карточек пусто.
     pub kind: String,
+    /// Трек для карточек типа track_item, None для остальных.
+    pub track: Option<Track>,
 }
 
 pub fn parse_card(it: &Value) -> Option<Card> {
@@ -951,6 +957,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 explicit: explicit(&v),
                 target: format!("album:{}", a.id),
                 kind: a.kind.clone(),
+                track: None,
             }
         }
         "liked_playlist_item" | "playlist_item" => {
@@ -966,6 +973,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 explicit: false,
                 target: format!("playlist:{}:{}", p.uid, p.kind),
                 kind: String::new(),
+                track: None,
             }
         }
         "artist_item" => {
@@ -980,6 +988,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                 explicit: false,
                 target: format!("artist:{}", a.id),
                 kind: String::new(),
+                track: None,
             }
         }
         "track_item" => {
@@ -997,6 +1006,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
                     None => format!("track:{}", t.id),
                 },
                 kind: String::new(),
+                track: Some(t.clone()),
             }
         }
         "mix_card_item" => Card {
@@ -1013,6 +1023,7 @@ pub fn parse_card(it: &Value) -> Option<Card> {
             explicit: false,
             target: d.pointer("/action/weblink").and_then(|w| w.as_str()).map(crate::landing::web_target).unwrap_or_default(),
             kind: String::new(),
+            track: None,
         },
         _ => return None,
     })

@@ -873,6 +873,7 @@ impl Ctx {
                                 explicit: false,
                                 target: format!("artist:{}", a.id),
                                 kind: String::new(),
+                                track: None,
                             })
                             .collect();
                         let model = c.card_model("my-artists", &cards, 178.0);
@@ -3008,6 +3009,7 @@ fn card_from_artist(a: &crate::api::Artist) -> Card {
         explicit: false,
         target: format!("artist:{}", a.id),
         kind: String::new(),
+        track: None,
     }
 }
 
@@ -3022,6 +3024,7 @@ fn card_from_album(a: &Album) -> Card {
         explicit: false,
         target: format!("album:{}", a.id),
         kind: a.kind.clone(),
+        track: None,
     }
 }
 
@@ -3036,6 +3039,7 @@ fn card_from_playlist(p: &Playlist) -> Card {
         explicit: false,
         target: format!("playlist:{}:{}", p.uid, p.kind),
         kind: String::new(),
+        track: None,
     }
 }
 
@@ -3231,6 +3235,13 @@ impl Ctx {
         let rows = cards
             .iter()
             .map(|c| {
+                let (track_id, track_duration) = if let Some(t) = &c.track {
+                    let mins = t.duration_ms / 60000;
+                    let secs = (t.duration_ms % 60000) / 1000;
+                    (t.id.clone(), format!("{}:{:02}", mins, secs))
+                } else {
+                    (String::new(), String::new())
+                };
                 let item = CardItem {
                     title: c.title.clone().into(),
                     playlist_target: playlist_cards::card_target(&c.target, &c.kind),
@@ -3239,6 +3250,8 @@ impl Ctx {
                     year: c.year.clone().into(),
                     likes: c.likes.map(group_digits).unwrap_or_default().into(),
                     explicit: c.explicit,
+                    track_id: track_id.into(),
+                    track_duration: track_duration.into(),
                     ..Default::default()
                 };
                 let uri = |i: usize| c.covers.get(i).map(|s| s.as_str());
@@ -3284,6 +3297,11 @@ impl Ctx {
     fn play_card(self: &Rc<Self>, block: &str, i: usize) {
         let card = self.st.borrow().cards.get(block).and_then(|c| c.get(i).cloned());
         let Some(c) = card else { return };
+        // If this is a track card, play the specific track
+        if let Some(track) = &c.track {
+            self.play_tracks(vec![track.clone()], 0, ListKind::Tracks, block, &c.title);
+            return;
+        }
         if let Some(id) = c.target.strip_prefix("artist:") {
             if let Some(net) = self.st.borrow().net.clone() {
                 net.play_artist(&self.player, id, &c.title, None);
@@ -5162,6 +5180,7 @@ impl Ctx {
                 let Data::Collection(c) = &*data else { return None };
                 c.likes_preview.get(i).cloned()
             }
+            "search-history" => self.st.borrow().cards.get(block).and_then(|c| c.get(i)).and_then(|c| c.track.clone()),
             _ => self.landing_track(block, i),
         }
     }

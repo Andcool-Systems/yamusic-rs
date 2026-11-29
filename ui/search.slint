@@ -103,6 +103,7 @@ export component SearchPage inherits Rectangle {
                         play => { App.play-search-history(i); }
                         open => { App.open-card("search-history", i); }
                         like => { App.like-search-history(i); }
+                        menu => { App.row-menu("search-history", i, self.absolute-position.x + self.width - 20px, self.absolute-position.y + self.height); }
                     }
                 }
             }

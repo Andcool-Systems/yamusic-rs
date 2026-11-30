@@ -157,7 +157,12 @@ export component TrackRow inherits TouchArea {
             font-weight: 500;
             color: Theme.controls-color-primary-text-enabled;
         }
-        if item.explicit: ExplicitMark { y: -1px; }
+        if item.explicit: ExplicitMark {
+            y: -1px;
+            highlighted: root.hover-pointer.tracked
+                ? RowHover.contains(root.hover-pointer, self.absolute-position.x, self.absolute-position.y, self.width, self.height)
+                : self.native-hover;
+        }
         Rectangle { horizontal-stretch: 1; }
     }
     // Дата выпуска (`PodcastMeta`): «Сегодня» и «Вчера» цветом `primary-default` (`soonDate`).
@@ -517,7 +522,12 @@ export component HistoryCardRow inherits TouchArea {
                 font-weight: 500;
                 color: Theme.controls-color-primary-text-enabled-variant;
             }
-            if item.explicit: ExplicitMark { y: -1px; }
+            if item.explicit: ExplicitMark {
+                y: -1px;
+                highlighted: root.hover-pointer.tracked
+                    ? RowHover.contains(root.hover-pointer, self.absolute-position.x, self.absolute-position.y, self.width, self.height)
+                    : self.native-hover;
+            }
             Rectangle { horizontal-stretch: 1; }
         }
         Text {

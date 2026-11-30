@@ -556,31 +556,32 @@ export component ArtistLinks inherits Rectangle {
 export component ExplicitMark inherits Rectangle {
     in property <brush> ink: Theme.controls-color-primary-text-enabled;
     in property <length> size: 18px;
+    in property <bool> highlighted: native-hover;
+    out property <bool> native-hover: ta.has-hover;
     width: size;
     height: size;
+    function show-hint() {
+        App.hint-x = root.absolute-position.x + root.width / 2;
+        App.hint-y = root.absolute-position.y;
+        App.hint-open = true;
+    }
+    changed highlighted => {
+        if root.highlighted {
+            root.show-hint();
+        } else if App.hint-x == root.absolute-position.x + root.width / 2 && App.hint-y == root.absolute-position.y {
+            App.hint-open = false;
+        }
+    }
     Image {
         width: root.size;
         height: root.size;
         source: Icons.exclamation;
-        colorize: ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : root.ink;
+        colorize: root.highlighted ? Theme.controls-color-primary-text-enabled-variant : root.ink;
         image-fit: contain;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        changed has-hover => {
-            if self.has-hover {
-                App.hint-x = root.absolute-position.x + root.width / 2;
-                App.hint-y = root.absolute-position.y;
-                App.hint-open = true;
-            } else {
-                App.hint-open = false;
-            }
-        }
-        clicked => {
-            App.hint-x = root.absolute-position.x + root.width / 2;
-            App.hint-y = root.absolute-position.y;
-            App.hint-open = true;
-        }
+        clicked => { root.show-hint(); }
     }
 }
 

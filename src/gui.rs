@@ -5974,18 +5974,20 @@ fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls()
     icons.set_like_small(icon(8, 4));
     icons.set_liked_small(icon(4, 8));
     icons.set_more_small(icon(8, 2));
+    icons.set_exclamation(icon(8, 8));
     app.set_motion(false);
     app.set_page(Page::Search);
     app.set_search_tab(1);
     let track = TrackItem {
         id: "42".into(),
         title: "Track title".into(),
+        explicit: true,
         duration: "3:45".into(),
         artist_names: ModelRc::from(Rc::new(VecModel::from(vec![SharedString::from("First"), SharedString::from("Second")]))),
         ..Default::default()
     };
     let history = vec![
-        CardItem { title: "Album".into(), ..Default::default() },
+        CardItem { title: "Album".into(), explicit: true, ..Default::default() },
         CardItem { track: track.clone(), ..Default::default() },
         CardItem { title: "Artist".into(), round: true, ..Default::default() },
         CardItem { track: TrackItem { id: "84".into(), title: "Other track".into(), ..Default::default() }, ..Default::default() },
@@ -6108,6 +6110,29 @@ fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls()
         if capture() != normal {
             hover_failures.push(format!("{name}: hover did not clear on transfer"));
         }
+    }
+    for (name, y) in [("track", 320), ("album", 264)] {
+        move_to(430.0, y as f32);
+        assert!(!app.get_hint_open());
+        let normal = crop(340, y - 8, 105, 18);
+        let mark_x = (340..420).find(|&x| {
+            move_to(x as f32, y as f32);
+            app.get_hint_open()
+        }).unwrap_or_else(|| panic!("{name}: explicit hint did not open on entry"));
+        let highlighted = crop(340, y - 8, 105, 18);
+        assert!(highlighted != normal, "{name}: explicit mark should highlight");
+        settle();
+        assert!(app.get_hint_open(), "{name}: explicit hint closed at rest");
+        refresh_history();
+        settle();
+        assert!(app.get_hint_open(), "{name}: explicit hint closed on refresh");
+        assert!(crop(340, y - 8, 105, 18) == highlighted, "{name}: explicit highlight changed on refresh");
+        click(mark_x as f32, y as f32);
+        assert!(calls.borrow().is_empty(), "{name}: clicking the mark activated the row");
+        move_to(430.0, y as f32);
+        settle();
+        assert!(!app.get_hint_open(), "{name}: explicit hint did not close on exit");
+        assert!(crop(340, y - 8, 105, 18) == normal, "{name}: explicit highlight did not clear on exit");
     }
     app.set_motion(true);
     for (name, x) in [("album", 271), ("artist", 780)] {

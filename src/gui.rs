@@ -400,6 +400,7 @@ impl Ctx {
         }
         let started = self.st.borrow().started;
         app.set_has_track(started && s.track.is_some());
+        app.set_current_track_id(s.track.as_ref().filter(|_| started).map_or_else(SharedString::new, |track| track.id.as_str().into()));
         app.set_playing(s.playing);
         #[cfg(windows)]
         crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
@@ -1377,7 +1378,7 @@ impl Ctx {
             let Data::List(l) = &*data else { return None };
             // Трек из другого списка подсвечивается на странице своего альбома, как у оригинала (#188).
             let same_list = matches!(&s.source, Source::List { id, .. } if *id == Self::list_id(l));
-            if !same_list && l.kind != ListKind::Album {
+            if !same_list && !matches!(l.kind, ListKind::Album | ListKind::Likes) {
                 return None;
             }
             let tid = &s.track.as_ref()?.id;
@@ -2472,6 +2473,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             let Some(data) = c.collection() else { return };
             let Data::Collection(col) = &*data else { return };
             let Some(t) = col.likes_preview.get(i as usize).cloned() else { return };
+            if c.player.state().track.as_ref().is_some_and(|current| current.id == t.id) {
+                c.player.send(Cmd::PlayPause);
+                return;
+            }
             let full = c.st.borrow().net.as_ref().and_then(|n| n.get("likes")).and_then(|r| r.ok());
             let tracks = match full.as_deref() {
                 Some(Data::List(l)) => l.tracks.clone(),
@@ -3317,6 +3322,10 @@ impl Ctx {
         let Some(c) = card else { return };
         // If this is a track card, play the specific track
         if let Some(track) = &c.track {
+            if block == "search-history" && self.player.state().track.as_ref().is_some_and(|current| current.id == track.id) {
+                self.player.send(Cmd::PlayPause);
+                return;
+            }
             self.play_tracks(vec![track.clone()], 0, ListKind::Tracks, block, &c.title);
             return;
         }
@@ -5986,6 +5995,45 @@ fn search_feedback_pointer_routes_separate_play_and_navigation() {
 
 #[cfg(test)]
 #[test]
+fn fullscreen_queue_keeps_playback_hover_after_refresh() {
+    use slint::platform::WindowEvent;
+
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { renderer_name: Some("skia".into()), mock_time: true, ..Default::default() },
+    )))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<App>();
+    app.set_motion(false);
+    app.set_page(Page::Wave);
+    app.set_fullscreen(true);
+    app.set_fs_mode(1);
+    app.set_playing(true);
+    let refresh = || app.set_queue(ModelRc::from(Rc::new(VecModel::from(vec![TrackItem {
+        id: "next".into(), title: "Next track".into(), ..Default::default()
+    }]))));
+    refresh();
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let move_to = |x, y| window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    let pixel = |x, y| {
+        let image = window.take_snapshot().unwrap();
+        image.as_slice()[y * image.width() as usize + x]
+    };
+    move_to(600.0, 243.0);
+    let idle = pixel(641, 243);
+    move_to(650.0, 243.0);
+    let hovered = pixel(641, 243);
+    assert_eq!((hovered.r, hovered.g, hovered.b), (255, 255, 255), "current row must show Pause on hover");
+    assert_ne!((idle.r, idle.g, idle.b), (255, 255, 255));
+    move_to(650.0, 353.0);
+    refresh();
+    let hovered = pixel(641, 353);
+    assert_eq!((hovered.r, hovered.g, hovered.b), (255, 255, 255), "upcoming row must keep Play on hover after refresh");
+}
+
+#[cfg(test)]
+#[test]
 fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls() {
     use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -6067,6 +6115,52 @@ fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls()
         image.as_slice().chunks_exact(image.width() as usize).skip(y).take(h)
             .flat_map(|row| row[x..x + w].iter().copied()).collect::<Vec<_>>()
     };
+    move_to(248.0, 303.0);
+    let preview = || crop(265, 320, 24, 24);
+    let unselected = preview();
+    app.set_current_track_id("42".into());
+    assert!(preview() != unselected, "selected paused track must show Play without hover");
+    app.set_playing(true);
+    let yellow = || preview().iter().filter(|p| p.r == 255 && p.g == 255 && p.b == 0).count();
+    assert!(yellow() > 0, "playing track must show a yellow dot without hover");
+    app.set_motion(true);
+    let initial = yellow();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(350));
+    assert!(yellow() < initial, "dot must shrink at the midpoint");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(350));
+    assert_eq!(yellow(), initial, "dot must repeat after 700 ms");
+    let button_pixel = || crop(269, 332, 1, 1)[0].r;
+    let hidden = button_pixel();
+    let advance = |ms| i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+    move_to(430.0, 332.0);
+    let _ = button_pixel();
+    advance(100);
+    let fading_in = button_pixel();
+    advance(400);
+    let visible = button_pixel();
+    assert!(hidden < fading_in && fading_in < visible, "Pause must fade in: {hidden}, {fading_in}, {visible}");
+    move_to(248.0, 303.0);
+    let _ = button_pixel();
+    advance(100);
+    let fading_out = button_pixel();
+    advance(400);
+    assert!(hidden < fading_out && fading_out < visible && button_pixel() == hidden, "Pause must fade out");
+    app.set_motion(false);
+    move_to(277.0, 332.0);
+    assert_eq!(yellow(), 0, "hover must hide the yellow dot");
+    let pause = preview();
+    refresh_history();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(400));
+    assert!(preview() == pause, "Pause must remain visible with a stationary pointer after refresh");
+    let toggles = Rc::new(Cell::new(0));
+    let toggle_count = toggles.clone();
+    app.on_play_pause(move || toggle_count.set(toggle_count.get() + 1));
+    click(277.0, 332.0);
+    assert_eq!(toggles.get(), 1);
+    assert!(calls.borrow().is_empty(), "Pause must not restart the track");
+    app.set_playing(false);
+    assert!(preview() != pause, "paused track must show Play instead of Pause");
+    app.set_current_track_id("".into());
     move_to(248.0, 303.0);
     let idle = crop(300, 308, 1, 1);
     let duration = crop(689, 318, 35, 26);

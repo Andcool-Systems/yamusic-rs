@@ -529,6 +529,7 @@ component ListContent inherits TouchArea {
             TrackRow {
                 width: parent.width;
                 hot: i == root.hovered-last;
+                hover-pointer: { tracked: true, active: self.hot, x: root.absolute-position.x + root.mouse-x, y: root.absolute-position.y + root.mouse-y };
                 item: App.tracks[i];
                 block: "list";
                 index: i;
@@ -586,6 +587,7 @@ component ListContent inherits TouchArea {
             if !album || App.list-podcast: TrackRow {
                 width: parent.width;
                 hot: parent.slot == root.hovered-row;
+                hover-pointer: { tracked: true, active: self.hot, x: root.absolute-position.x + root.mouse-x, y: root.absolute-position.y + root.mouse-y };
                 item: App.tracks[idx];
                 block: "list";
                 index: idx;
@@ -600,6 +602,7 @@ component ListContent inherits TouchArea {
             if album && !App.list-podcast: AlbumTrackRow {
                 width: parent.width;
                 hot: parent.slot == root.hovered-row;
+                hover-pointer: { tracked: true, active: self.hot, x: root.absolute-position.x + root.mouse-x, y: root.absolute-position.y + root.mouse-y };
                 item: App.tracks[idx];
                 show-best: true;
                 current: idx == App.list-current;

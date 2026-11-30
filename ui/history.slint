@@ -90,7 +90,7 @@ component GroupHeader inherits Rectangle {
     }
 }
 
-export component HistoryPage inherits Rectangle {
+export component HistoryPage inherits TouchArea {
     property <length> pad: 25px;
     // Прокрутка начинается под вкладками; первый день на 16px ниже.
     property <length> top: 125px;
@@ -131,6 +131,12 @@ export component HistoryPage inherits Rectangle {
                 x: root.row-x;
                 width: parent.width - root.row-x - 33px;
                 item: r.item;
+                property <length> pointer-x: root.absolute-position.x + root.mouse-x;
+                property <length> pointer-y: root.absolute-position.y + root.mouse-y;
+                hot: root.has-hover && root.mouse-y >= root.top && root.mouse-y < root.height
+                    && pointer-x >= self.absolute-position.x && pointer-x < self.absolute-position.x + self.width
+                    && pointer-y >= self.absolute-position.y && pointer-y < self.absolute-position.y + self.height;
+                hover-pointer: { tracked: true, active: self.hot, x: pointer-x, y: pointer-y };
                 block: "history";
                 index: idx;
                 play => { App.hist-play(idx); }
@@ -140,6 +146,12 @@ export component HistoryPage inherits Rectangle {
                 x: root.row-x;
                 width: parent.width - root.row-x - 33px;
                 item: r.item;
+                property <length> pointer-x: root.absolute-position.x + root.mouse-x;
+                property <length> pointer-y: root.absolute-position.y + root.mouse-y;
+                hot: root.has-hover && root.mouse-y >= root.top && root.mouse-y < root.height
+                    && pointer-x >= self.absolute-position.x && pointer-x < self.absolute-position.x + self.width
+                    && pointer-y >= self.absolute-position.y && pointer-y < self.absolute-position.y + self.height;
+                hover-pointer: { tracked: true, active: self.hot, x: pointer-x, y: pointer-y };
                 pos: r.pos;
                 block: "history";
                 index: idx;

@@ -44,6 +44,51 @@ component Best inherits Rectangle {
     }
 }
 
+component PlayingDot inherits Rectangle {
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: #ff0;
+    property <bool> pulsing: App.motion;
+    transform-scale: 1.6;
+    init => { if root.pulsing { root.transform-scale = 1; } }
+    changed pulsing => { root.transform-scale = root.pulsing ? 1 : 1.6; }
+    animate transform-scale {
+        duration: root.pulsing ? 350ms : 0ms;
+        iteration-count: root.pulsing ? -1 : 1;
+        direction: alternate;
+        easing: cubic-bezier(0.42, 0, 0.58, 1);
+    }
+}
+
+component RoundPlaybackIcon inherits Path {
+    in property <bool> paused-icon;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: "M24 12C24 5.37258 18.6274 0 12 0C5.37258 0 0 5.37258 0 12C0 18.6274 5.37258 24 12 24C18.6274 24 24 18.6274 24 12Z"
+        + (paused-icon
+            ? "M9 7.875H11.25V16.125H9ZM12.75 7.875H15V16.125H12.75Z"
+            : "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z");
+    fill: #fff;
+}
+
+export component PlaybackOverlay inherits Rectangle {
+    in property <bool> selected;
+    in property <bool> hot;
+    in property <bool> control-hot;
+    property <bool> playing-track: selected && App.playing;
+    if playing-track && !hot: PlayingDot {}
+    RoundPlaybackIcon {
+        width: 24px;
+        height: 24px;
+        paused-icon: root.playing-track;
+        opacity: root.hot || (root.selected && !root.playing-track) ? 1 : 0;
+        animate opacity { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        transform-scale: root.control-hot ? 1.05 : 1;
+        animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+    }
+}
+
 export component TrackRow inherits TouchArea {
     in property <TrackItem> item;
     in property <bool> current;
@@ -65,14 +110,20 @@ export component TrackRow inherits TouchArea {
     callback like();
     callback remove();
     height: 56px;
-    in property <bool> hot: root.has-hover;
+    in property <bool> hot: root.hover-pointer.tracked
+        ? self.visible && RowHover.contains(root.hover-pointer, self.absolute-position.x, self.absolute-position.y, self.width, self.height)
+        : root.has-hover;
     property <float> hover-progress: hot ? 1 : 0;
     animate hover-progress { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
-    property <float> emphasis: current || hot ? 1 : 0;
+    property <bool> selected: current || (item.id != "" && item.id == App.current-track-id);
+    property <float> emphasis: selected || hot ? 1 : 0;
     animate emphasis { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     in property <color> background: Theme.surface-color-primary-enabled-list;
+    function activate-playback() {
+        if root.selected { App.play-pause(); } else { root.play(); }
+    }
     mouse-cursor: MouseCursor.pointer;
-    clicked => { root.play(); }
+    clicked => { root.activate-playback(); }
     Rectangle {
         border-radius: Theme.radius-size-s;
         background: root.background.transparentize(1 - root.emphasis);
@@ -89,26 +140,16 @@ export component TrackRow inherits TouchArea {
             background: Theme.surface-color-primary-enabled-entity.transparentize(1 - 0.8 * root.emphasis);
             Rectangle { background: Theme.surface-color-primary-enabled-list.transparentize(1 - root.emphasis); }
         }
-        // Контуры play_filled_xs и pause_filled_xs из спрайта Яндекса.
-        Path {
-            x: play-area.x; y: play-area.y;
-            width: play-area.width; height: play-area.height;
-            viewbox-width: 24; viewbox-height: 24;
-            // Круг и значок обходим в разные стороны, чтобы внутри круга получился вырез.
-            commands: "M24 12C24 5.37258 18.6274 0 12 0C5.37258 0 0 5.37258 0 12C0 18.6274 5.37258 24 12 24C18.6274 24 24 18.6274 24 12Z"
-                + (root.current && App.playing
-                    ? "M9 7.875H11.25V16.125H9ZM12.75 7.875H15V16.125H12.75Z"
-                    : "M9.75 12V7.875H10.3125C10.3125 7.875 13.125 10.4062 16.5 11.7188V12.2812C13.125 13.5938 10.3125 16.125 10.3125 16.125H9.75Z");
-            fill: #fff.transparentize(1 - root.emphasis);
-            visible: root.emphasis > 0;
-            transform-scale: play-area.highlighted ? 1.05 : 1;
-            animate transform-scale { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
+        PlaybackOverlay {
+            selected: root.selected;
+            hot: root.hot;
+            control-hot: play-area.highlighted;
         }
         play-area := RowControl {
             hover-pointer: root.hover-pointer;
             width: 24px; height: 24px;
             mouse-cursor: MouseCursor.pointer;
-            clicked => { root.play(); }
+            clicked => { root.activate-playback(); }
         }
     }
     HorizontalLayout {
@@ -123,7 +164,7 @@ export component TrackRow inherits TouchArea {
             horizontal-stretch: 0;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
-            color: current ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
+            color: Theme.controls-color-primary-text-enabled-variant;
             property <length> ink-width: min(self.width, self.preferred-width);
             if (root.hover-pointer.tracked
                 ? title-ta.enabled && RowHover.contains(root.hover-pointer, self.absolute-position.x, self.absolute-position.y, ink-width, self.height)
@@ -140,7 +181,7 @@ export component TrackRow inherits TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
                     if root.play-title {
-                        root.play();
+                        root.activate-playback();
                     } else if root.open-card {
                         App.row-open-track(root.block, root.index);
                     } else {
@@ -318,6 +359,7 @@ export component ChartLine inherits Rectangle {
     in property <ChartRow> line;
     in property <int> index;
     in property <string> block: "chart";
+    in property <RowHoverPointer> hover-pointer;
     callback play();
     callback like();
     height: 56px;
@@ -342,6 +384,7 @@ export component ChartLine inherits Rectangle {
         x: 36px;
         width: parent.width - 36px;
         item: line.item;
+        hover-pointer: root.hover-pointer;
         block: root.block;
         index: root.index;
         play => { root.play(); }
@@ -362,16 +405,34 @@ export component AlbumTrackRow inherits Rectangle {
     callback like();
     height: 56px;
     border-radius: Theme.radius-size-m;
+    in property <RowHoverPointer> hover-pointer;
     in property <bool> hot: ta.has-hover || like-ta.has-hover || more-ta.has-hover || title-ta.has-hover;
-    background: current || hot ? Theme.controls-color-secondary-default-disabled : transparent;
-    ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.play(); } }
-    if hot || current: Icon {
+    background: selected || hot ? Theme.controls-color-secondary-default-disabled : transparent;
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if root.selected { App.play-pause(); } else { root.play(); }
+        }
+    }
+    property <bool> selected: current || (item.id != "" && item.id == App.current-track-id);
+    PlaybackOverlay {
         x: 8px;
-        source: current && App.playing ? Icons.pause-filled-xs : Icons.play-filled-xs;
+        width: 28px;
+        height: 28px;
+        selected: root.selected;
+        hot: root.hot && root.selected;
+    }
+    Icon {
+        x: 8px;
+        source: Icons.play-filled-xs;
         size: 28px;
         colorize: Theme.controls-color-primary-text-enabled;
+        opacity: root.hot && !root.selected ? 1 : 0;
+        animate opacity { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     }
-    if !hot && !current: Text {
+    Text {
+        opacity: !hot && !selected ? 1 : 0;
+        animate opacity { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
         x: 8px;
         width: 28px;
         horizontal-alignment: center;
@@ -391,7 +452,7 @@ export component AlbumTrackRow inherits Rectangle {
             vertical-alignment: center;
             font-size: Theme.font-size-label-m;
             font-weight: 500;
-            color: current ? Theme.controls-color-primary-text-hovered : Theme.controls-color-primary-text-enabled-variant;
+            color: Theme.controls-color-primary-text-enabled-variant;
             if title-ta.has-hover: Rectangle {
                 x: 0;
                 y: (parent.height + parent.font-size) / 2 + 1px;

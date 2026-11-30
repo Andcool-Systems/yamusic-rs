@@ -215,7 +215,8 @@ component LTile inherits Rectangle {
         height: root.size;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.open(); }
-        if ta.has-hover && !root.card.round && root.card.playlist-target != "": PlaylistCardActions {
+        if !root.card.round && root.card.playlist-target != "": PlaylistCardActions {
+            hot: ta.has-hover;
             target: root.card.playlist-target;
             title: root.card.title;
         }

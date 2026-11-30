@@ -375,6 +375,7 @@ export component CircleButton inherits Rectangle {
     in property <length> diameter: 40px;
     in property <length> icon-size: 24px;
     in property <brush> icon-color: Theme.controls-color-secondary-on-default-enabled;
+    in property <bool> enabled: true;
     callback clicked;
     width: diameter;
     height: diameter;
@@ -385,6 +386,7 @@ export component CircleButton inherits Rectangle {
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
     Icon { source: icon; size: icon-size; colorize: icon-color; }
     ta := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }

@@ -402,6 +402,11 @@ impl Ctx {
         app.set_has_track(started && s.track.is_some());
         app.set_current_track_id(s.track.as_ref().filter(|_| started).map_or_else(SharedString::new, |track| track.id.as_str().into()));
         app.set_playing(s.playing);
+        app.set_current_playlist_target(if started && s.track.is_some() {
+            playlist_cards::playlist_playback_target(&s.source).map(SharedString::from).unwrap_or_default()
+        } else {
+            SharedString::new()
+        });
         #[cfg(windows)]
         crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
         self.update_source(&s.source);
@@ -5940,6 +5945,57 @@ fn cutout_bottom_fades_to_transparent() {
     assert_eq!(a[..5], [255; 5]);
     assert!(a[5..].windows(2).all(|w| w[0] > w[1]), "{a:?}");
     assert!(a[9] < 30, "{a:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn playlist_card_hover_fades_to_a_white_play_button() {
+    use slint::platform::WindowEvent;
+
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { renderer_name: Some("skia".into()), mock_time: true, ..Default::default() },
+    )))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<App>();
+    app.set_motion(false);
+    app.set_page(Page::Search);
+    app.set_search_text("query".into());
+    app.set_sr_playlists(ModelRc::from(Rc::new(VecModel::from(vec![CardItem {
+        title: "Playlist".into(), playlist_target: "playlist:42:1003".into(), ..Default::default()
+    }]))));
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let move_to = |x, y| window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    let capture = || {
+        let image = window.take_snapshot().unwrap();
+        image.as_slice().chunks_exact(image.width() as usize)
+            .skip(240).take(140).flat_map(|row| row[275..320].iter().copied()).collect::<Vec<_>>()
+    };
+    let advance = |ms| i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+    move_to(240.0, 344.0);
+    let idle = capture();
+    app.set_motion(true);
+    move_to(300.0, 344.0);
+    let _ = capture();
+    advance(100);
+    let entering = capture();
+    advance(400);
+    let hovered = capture();
+    let sample = hovered.iter().zip(&idle).position(|(on, off)| {
+        (on.r, on.g, on.b) == (255, 255, 255) && off.r < 100
+    }).expect("Play must have a white background");
+    assert!(idle[sample].r < entering[sample].r && entering[sample].r < hovered[sample].r, "Play must fade in");
+    app.set_current_playlist_target("playlist:42:1003".into());
+    app.set_playing(true);
+    assert_eq!(capture()[sample], hovered[sample], "Pause must keep the same white background");
+    move_to(240.0, 344.0);
+    let _ = capture();
+    advance(100);
+    let leaving = capture();
+    advance(400);
+    assert!(idle[sample].r < leaving[sample].r && leaving[sample].r < hovered[sample].r, "Pause must fade out");
+    assert_eq!(capture()[sample], idle[sample]);
 }
 
 #[cfg(test)]

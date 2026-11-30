@@ -2,6 +2,13 @@
 
 use super::*;
 
+pub(super) fn playlist_playback_target(source: &Source) -> Option<String> {
+    match source {
+        Source::List { kind: ListKind::Playlist, id, .. } => Some(format!("playlist:{id}")),
+        _ => None,
+    }
+}
+
 fn playlist_parts(target: &str) -> Option<(&str, &str)> {
     let (owner, kind) = target.strip_prefix("playlist:")?.split_once(':')?;
     (owner.parse::<u64>().is_ok() && kind.parse::<i64>().is_ok()).then_some((owner, kind))
@@ -253,6 +260,15 @@ pub(super) fn register(app: &App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn playback_target_only_identifies_the_source_playlist() {
+        let source = |kind| Source::List { kind, id: "42:1003".into(), title: String::new() };
+        assert_eq!(playlist_playback_target(&source(ListKind::Playlist)).as_deref(), Some("playlist:42:1003"));
+        assert_eq!(playlist_playback_target(&source(ListKind::Tracks)), None);
+        assert_eq!(playlist_playback_target(&source(ListKind::Album)), None);
+        assert_eq!(playlist_playback_target(&Source::Wave), None);
+    }
 
     #[test]
     fn card_target_for_playlists_albums_and_artists() {

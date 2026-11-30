@@ -517,6 +517,14 @@ impl Ctx {
 
     /// «Слушать» на карточке: альбом или плейлист целиком с первого трека.
     pub(super) fn play_target(self: &Rc<Self>, target: &str, title: &str) {
+        let state = self.player.state();
+        if state.track.is_some() && playlist_cards::playlist_playback_target(&state.source).as_deref() == Some(target) {
+            let mut st = self.st.borrow_mut();
+            st.play_target_request = st.play_target_request.wrapping_add(1);
+            drop(st);
+            self.player.send(Cmd::PlayPause);
+            return;
+        }
         let (net, request) = {
             let mut st = self.st.borrow_mut();
             let Some(net) = st.net.clone() else { return };

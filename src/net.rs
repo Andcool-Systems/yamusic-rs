@@ -24,6 +24,7 @@ pub enum Data {
     Search(Search),
     Artist(ArtistFull),
     SearchLanding(SearchLanding),
+    SearchHistory(Vec<crate::api::Card>),
     List(ListData),
     Playlists(Vec<Playlist>),
     Lyrics(Lyrics),
@@ -112,6 +113,7 @@ fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
         }
         "artist" => api.artist_full(arg).map(Data::Artist),
         "search-landing" => api.search_landing().map(Data::SearchLanding),
+        "search-history" => api.search_history().map(Data::SearchHistory),
         "album" => api.album(arg).map(|(a, tracks)| {
             Data::List(ListData {
                 kind: ListKind::Album,
@@ -239,7 +241,7 @@ impl Net {
     pub fn refresh(&self, key: &str) {
         let mut st = self.store.lock().unwrap();
         match st.get_mut(key) {
-            Some(s) if s.loading => { s.refresh_again = true; return; }
+            Some(s) if s.loading => { s.refresh_again |= key != "search-history"; return; }
             Some(s) => s.loading = true,
             None => return,
         }
@@ -421,6 +423,16 @@ mod tests {
         net.store.lock().unwrap().get_mut("collection").unwrap().loading = true;
         net.like_saved(&track(78), true);
         assert!(net.store.lock().unwrap()["collection"].refresh_again);
+    }
+
+    #[test]
+    fn search_history_refresh_does_not_queue_another_request_while_loading() {
+        let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
+        net.store.lock().unwrap().insert("search-history".into(), Slot {
+            data: None, loading: true, refresh_again: false, at: Instant::now(),
+        });
+        net.refresh("search-history");
+        assert!(!net.store.lock().unwrap()["search-history"].refresh_again);
     }
 
     #[test]

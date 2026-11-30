@@ -1107,7 +1107,6 @@ pub struct SearchLanding {
     pub missed: Vec<Card>,
     pub new_playlists: Vec<Card>,
     pub chart: Vec<ChartTrack>,
-    pub history: Vec<Card>,
 }
 
 /// Страница исполнителя — блоки скелета `artist_web`.
@@ -1533,8 +1532,11 @@ impl Api {
                         .collect()
                 })
                 .unwrap_or_default(),
-            history: cards(&self.get_raw("/landing-blocks/history").unwrap_or_default()),
         })
+    }
+
+    pub fn search_history(&self) -> Res<Vec<Card>> {
+        self.get_raw("/landing-blocks/history").map(|data| cards(&data))
     }
 
     pub fn artist_full(&self, id: &str) -> Res<ArtistFull> {

@@ -111,6 +111,7 @@ struct State {
     toast_timer: Option<Timer>,
     cards: HashMap<String, Vec<Card>>,
     search_shown: Option<Arc<Data>>,
+    search_history_shown: Option<Arc<Data>>,
     results_key: Option<String>,
     results_shown: Option<Arc<Data>>,
     results: Vec<Track>,
@@ -192,6 +193,7 @@ struct Ctx {
     images: Images,
     tracks: Rc<VecModel<TrackItem>>,
     list_covers: RefCell<covers::Recent>,
+    search_history_timer: Timer,
     st: RefCell<State>,
 }
 
@@ -519,6 +521,9 @@ impl Ctx {
         self.st.borrow_mut().net = Some(net.clone());
         self.st.borrow_mut().uid = uid.to_string();
         net.get("collection");
+        if self.ui().global::<App>().get_page() == Page::Search {
+            self.refresh_search_history(true);
+        }
 
         let weak = self.ui.clone();
         let api = net.api.clone();
@@ -685,6 +690,12 @@ impl Ctx {
             Page::Search => {
                 let text = app.get_search_text();
                 let tracks_only = key.as_deref() == Some(SEARCH_TRACK_KIND) && !text.trim().is_empty();
+                if from != Page::Search {
+                    self.search_history_timer.start(TimerMode::Repeated, Duration::from_secs(10), || {
+                        with_ctx(|c| c.refresh_search_history(true));
+                    });
+                    self.refresh_search_history(true);
+                }
                 self.refresh_search();
                 if app.get_search_tracks_only() != tracks_only {
                     app.set_search_tracks_only(tracks_only);
@@ -906,6 +917,7 @@ impl Ctx {
             Page::Collection => self.refresh_collection(),
             Page::Search => {
                 self.refresh_search();
+                self.refresh_search_history(false);
                 self.refresh_results();
             }
             Page::Artist => self.refresh_artist(),
@@ -2234,6 +2246,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         images: Images::new(lite),
         tracks,
         list_covers: Default::default(),
+        search_history_timer: Timer::default(),
         st: RefCell::new(State {
             cfg,
             dark,
@@ -2276,6 +2289,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             toast_timer: None,
             cards: HashMap::new(),
             search_shown: None,
+            search_history_shown: None,
             results_key: None,
             results_shown: None,
             results: Vec::new(),
@@ -3370,7 +3384,6 @@ impl Ctx {
         let ui = self.ui();
         let app = ui.global::<App>();
         let Some(net) = self.st.borrow().net.clone() else { return };
-        net.refresh("search-landing");
         match net.get("search-landing") {
             None => app.set_search_loading(true),
             Some(Err(e)) => {
@@ -3388,7 +3401,6 @@ impl Ctx {
                 app.set_search_mixes(self.card_model("search-mixes", &l.mixes, 112.0));
                 app.set_search_missed(self.card_model("search-missed", &l.missed, 186.0));
                 app.set_search_newpl(self.card_model("search-newpl", &l.new_playlists, 186.0));
-                app.set_search_history(self.card_model("search-history", &l.history, 186.0));
                 let tracks: Vec<Track> = l.chart.iter().map(|c| c.track.clone()).collect();
                 let rows = Rc::new(VecModel::from(
                     l.chart
@@ -3420,6 +3432,22 @@ impl Ctx {
                 self.st.borrow_mut().chart = tracks;
             }
         }
+    }
+
+    fn refresh_search_history(self: &Rc<Self>, request: bool) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        if request {
+            net.refresh("search-history");
+        } else if net.peek("search-history").is_none() {
+            return;
+        }
+        let Some(Ok(data)) = net.get("search-history") else { return };
+        let Data::SearchHistory(cards) = &*data else { return };
+        if self.st.borrow().search_history_shown.as_ref().is_some_and(|shown| Arc::ptr_eq(shown, &data)) {
+            return;
+        }
+        self.st.borrow_mut().search_history_shown = Some(data.clone());
+        self.ui().global::<App>().set_search_history(self.card_model("search-history", cards, 186.0));
     }
 
     fn search_now(self: &Rc<Self>, text: String) {
@@ -5056,7 +5084,9 @@ impl Ctx {
                 }
             }
             Page::Search => {
+                self.search_history_timer.stop();
                 st.search_shown = None;
+                st.search_history_shown = None;
                 st.results_shown = None;
                 drop(st);
                 for f in [App::set_search_mixes, App::set_search_missed, App::set_search_newpl, App::set_search_history, App::set_sr_artists, App::set_sr_albums, App::set_sr_playlists] {

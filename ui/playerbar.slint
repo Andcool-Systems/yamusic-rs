@@ -1,7 +1,7 @@
 // Нижний плеер.
 
 import { Theme } from "theme.slint";
-import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey } from "widgets.slint";
+import { Icons, Icon, BarButton, Cover, ArtistLinks, ExplicitMark, FadeOnKey, PlaybackProgress } from "widgets.slint";
 import { App, T } from "state.slint";
 import { VolumePopup } from "popups.slint";
 
@@ -23,16 +23,16 @@ component BarPlayButton inherits TransportButton {
 
 // Нижний плеер. Фон — цвет обложки (hsl с яркостью 20%), прогресс закрашивает фон слева направо.
 export component PlayerBar inherits Rectangle {
-    property <float> progress: App.duration > 0 ? App.position / App.duration : 0;
+    playback-progress := PlaybackProgress {}
     property <float> drag-progress: -1;
-    property <float> shown: drag-progress >= 0 ? drag-progress : progress;
+    property <float> shown: drag-progress >= 0 ? drag-progress : playback-progress.fraction;
     property <brush> ink: #ffffff80;
     property <brush> ink-off: #ffffff14;
     property <bool> on: App.has-track;
     property <length> c: self.width / 2;
     property <bool> vol-open: vol-btn.hovered || vol-pop.hovered;
     property <bool> dragging: drag-progress >= 0;
-    // Полоса и бегунок видны при наведении на плеер или на зону перемотки.
+    property <length> rail-height: 4px;
     property <bool> show-progress: on && (bar-ta.has-hover || seek-ta.has-hover || dragging);
     property <float> rail-alpha: show-progress ? 1 : 0;
     animate rail-alpha { duration: App.motion && !dragging ? Theme.duration-transition : 0ms; easing: ease; }
@@ -57,12 +57,12 @@ export component PlayerBar inherits Rectangle {
         // Полоса прогресса сверху: видна при наведении на плеер.
         if rail-alpha > 0: Rectangle {
             y: 0;
-            height: 4px;
+            height: root.rail-height;
             background: #ffffff.with-alpha(0.12 * root.rail-alpha);
             Rectangle {
                 x: 0;
                 width: parent.width * shown;
-                background: seek-ta.has-hover || dragging ? Theme.controls-color-primary-default-enabled : #ffffff29;
+                background: Theme.controls-color-primary-default-enabled;
                 opacity: root.rail-alpha;
             }
         }
@@ -231,7 +231,7 @@ export component PlayerBar inherits Rectangle {
     if rail-alpha > 0: Rectangle {
         opacity: root.rail-alpha;
         x: root.width * shown - self.width / 2;
-        y: 2px - self.height / 2;
+        y: root.rail-height / 2 - self.height / 2;
         width: 12px;
         height: self.width;
         border-radius: self.width / 2;

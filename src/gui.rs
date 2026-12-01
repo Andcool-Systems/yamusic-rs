@@ -32,6 +32,23 @@ use std::time::{Duration, Instant};
 
 const SEARCH_TRACK_KIND: &str = "track";
 
+#[derive(Default)]
+struct FooterClock {
+    anchor: Option<(Instant, f32)>,
+}
+
+impl FooterClock {
+    fn update(&mut self, now: Instant, position: f32, playing: bool, same_track: bool) -> bool {
+        if playing && same_track && self.anchor.is_some_and(|(at, start)| {
+            (start + now.duration_since(at).as_secs_f32() - position).abs() <= 0.5
+        }) {
+            return false;
+        }
+        self.anchor = playing.then_some((now, position));
+        true
+    }
+}
+
 struct ListDownload {
     uid: String,
     list_key: String,
@@ -184,6 +201,7 @@ struct Ctx {
     images: Images,
     tracks: Rc<VecModel<TrackItem>>,
     list_covers: RefCell<covers::Recent>,
+    footer_clock: RefCell<FooterClock>,
     st: RefCell<State>,
 }
 
@@ -396,7 +414,11 @@ impl Ctx {
         self.update_source(&s.source);
         app.set_likes_revision(s.likes_revision);
         app.set_loading(s.loading);
+        let same_track = s.track.as_ref().is_some_and(|track| self.st.borrow().track_id.as_deref() == Some(track.id.as_str()));
         app.set_position(s.position);
+        if self.footer_clock.borrow_mut().update(Instant::now(), s.position, started && s.playing && !s.loading, same_track) {
+            app.set_footer_position_revision(app.get_footer_position_revision().wrapping_add(1));
+        }
         app.set_track_format(s.format.as_str().into());
         app.set_duration(s.duration);
         app.set_volume(s.volume);
@@ -2221,6 +2243,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         images: Images::new(lite),
         tracks,
         list_covers: Default::default(),
+        footer_clock: RefCell::new(FooterClock::default()),
         st: RefCell::new(State {
             cfg,
             dark,
@@ -2315,7 +2338,11 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
     app.on_prev(move || p.send(Cmd::Prev));
     app.on_seek(|seconds| with_ctx(|c| {
         if let Some(position) = c.player.seek(seconds) {
-            c.ui().global::<App>().set_position(position);
+            let ui = c.ui();
+            let app = ui.global::<App>();
+            c.footer_clock.borrow_mut().update(Instant::now(), position, app.get_playing(), false);
+            app.set_position(position);
+            app.set_footer_position_revision(app.get_footer_position_revision().wrapping_add(1));
         }
     }));
     let p = player.clone();
@@ -5809,6 +5836,21 @@ fn cutout_bottom_fades_to_transparent() {
     assert_eq!(a[..5], [255; 5]);
     assert!(a[5..].windows(2).all(|w| w[0] > w[1]), "{a:?}");
     assert!(a[9] < 30, "{a:?}");
+}
+
+#[cfg(test)]
+#[test]
+fn footer_clock_ignores_irregular_playback_samples() {
+    let now = Instant::now();
+    let mut clock = FooterClock::default();
+    assert!(clock.update(now, 12.0, true, false));
+    assert!(!clock.update(now + Duration::from_millis(250), 12.2, true, true));
+    assert!(!clock.update(now + Duration::from_millis(500), 12.4, true, true));
+    assert!(!clock.update(now + Duration::from_millis(750), 12.8, true, true));
+    assert!(clock.update(now + Duration::from_secs(1), 12.8, false, true));
+    assert!(clock.update(now + Duration::from_secs(2), 12.8, true, true));
+    assert!(clock.update(now + Duration::from_secs(3), 45.0, true, true));
+    assert!(clock.update(now + Duration::from_secs(4), 0.0, true, false));
 }
 
 #[cfg(test)]

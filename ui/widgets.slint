@@ -199,6 +199,24 @@ export component LikePop inherits Rectangle {
     }
 }
 
+export component PlaybackProgress inherits Rectangle {
+    width: 0px;
+    height: 0px;
+    property <int> position-revision: App.footer-position-revision;
+    property <float> anchor-position: App.position;
+    property <duration> anchor-time;
+    function reset-progress-clock() {
+        root.anchor-position = App.position;
+        root.anchor-time = animation-tick();
+    }
+    init => { root.reset-progress-clock(); }
+    changed position-revision => { root.reset-progress-clock(); }
+    property <float> display-position: App.motion && App.playing && !App.loading
+        ? min(App.position + 0.5, anchor-position + (animation-tick() - anchor-time) / 1s)
+        : App.position;
+    out property <float> fraction: App.duration > 0 ? clamp(display-position / App.duration, 0, 1) : 0;
+}
+
 // Блок, который проявляется заново при каждой смене `key` (например, трека):
 // `animation: fade-in .5s ease-in-out` на элементе с React-ключом.
 export component FadeOnKey inherits Rectangle {

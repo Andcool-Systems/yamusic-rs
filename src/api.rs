@@ -1325,6 +1325,27 @@ fn parse_liked_waves(v: &Value) -> Option<std::collections::HashSet<String>> {
     )
 }
 
+fn collect_artist_tracks(mut fetch: impl FnMut(usize) -> Res<Value>) -> Res<Vec<Track>> {
+    let mut tracks = Vec::new();
+    let mut received = 0;
+    let mut previous = None;
+    for page in 0.. {
+        let data = fetch(page)?;
+        let Some(items) = data.get("tracks").and_then(Value::as_array) else { break };
+        if items.is_empty() || previous.as_ref() == Some(items) {
+            break;
+        }
+        received += items.len();
+        tracks.extend(items.iter().filter_map(parse_track));
+        let total = data.pointer("/pager/total").and_then(Value::as_u64);
+        if total.map_or(items.len() < 100, |total| received as u64 >= total) {
+            break;
+        }
+        previous = Some(items.clone());
+    }
+    Ok(tracks)
+}
+
 impl Api {
     pub fn new(token: &str) -> Self {
         let http = Client::builder()
@@ -2138,19 +2159,7 @@ impl Api {
     }
 
     pub fn artist_tracks(&self, id: &str) -> Res<Vec<Track>> {
-        let mut out = Vec::new();
-        for page in 0..10 {
-            let p = page.to_string();
-            let v = self.get(&format!("/artists/{id}/tracks"), &[("page", &p), ("page-size", "100")])?;
-            let got: Vec<Track> = v.get("tracks").and_then(|t| t.as_array()).map(|a| a.iter().filter_map(parse_track).collect()).unwrap_or_default();
-            let total = v.pointer("/pager/total").and_then(|t| t.as_u64()).unwrap_or(0) as usize;
-            let empty = got.is_empty();
-            out.extend(got);
-            if empty || out.len() >= total {
-                break;
-            }
-        }
-        Ok(out)
+        collect_artist_tracks(|page| self.get_raw(&format!("/artists/{id}/tracks?page={page}&page-size=100")))
     }
 
     pub fn album(&self, id: &str) -> Res<(Album, Vec<Track>)> {

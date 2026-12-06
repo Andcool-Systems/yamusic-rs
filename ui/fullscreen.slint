@@ -3,6 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, ArtistLinks, ExplicitMark } from "widgets.slint";
 import { T, App, TrackItem } from "state.slint";
+import { PlaybackOverlay } from "rows.slint";
 
 component RoundButton inherits Rectangle {
     in property <image> icon;
@@ -27,10 +28,16 @@ component RoundButton inherits Rectangle {
 component QueueRow inherits Rectangle {
     in property <TrackItem> item;
     in property <bool> current;
+    in property <bool> hot: pointer-active
+        && pointer-y >= root.absolute-position.y && pointer-y < root.absolute-position.y + root.height
+        && pointer-x >= root.absolute-position.x && pointer-x < root.absolute-position.x + root.width;
+    in property <bool> pointer-active;
+    in property <length> pointer-x;
+    in property <length> pointer-y;
     callback clicked;
     height: 56px;
     border-radius: Theme.radius-size-m;
-    background: ta.has-hover ? #ffffff0d : transparent;
+    background: root.hot ? #ffffff0d : transparent;
     animate background { duration: App.motion ? 150ms : 0ms; }
     ta := TouchArea { mouse-cursor: MouseCursor.pointer; clicked => { root.clicked(); } }
     Cover {
@@ -40,14 +47,9 @@ component QueueRow inherits Rectangle {
         height: 40px;
         radius: Theme.radius-size-s;
         source: item.cover;
-        if current || ta.has-hover: Rectangle {
-            Rectangle {
-                width: 24px;
-                height: 24px;
-                border-radius: 12px;
-                background: #ffffff;
-                Icon { source: current && App.playing ? Icons.pause-filled-xs : Icons.play-filled-xs; size: 24px; colorize: #000000; }
-            }
+        PlaybackOverlay {
+            selected: root.current;
+            hot: root.hot;
         }
     }
     HorizontalLayout {
@@ -491,7 +493,7 @@ export component FullscreenPlayer inherits Rectangle {
     }
 
     // Движение мыши показывает строки текста выше текущей.
-    TouchArea {
+    pointer := TouchArea {
         changed mouse-x => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
         changed mouse-y => { if App.fs-mode == 2 { App.lyrics-mouse(); } }
     }
@@ -503,61 +505,69 @@ export component FullscreenPlayer inherits Rectangle {
     }
 
     // Очередь: «Сейчас играет …», текущий трек, «Далее в очереди».
-    if App.fs-mode == 1: Flickable {
+    if App.fs-mode == 1: queue-pointer := TouchArea {
         x: root.width / 2 - 35px;
         y: py;
         width: root.width - self.x - 52px;
         height: root.height - py - 40px;
-        content-height: 152px + App.queue.length * 56px + 40px;
-        Text {
-            x: 0;
-            y: 0;
-            text: T.t("Сейчас играет ") + App.queue-header;
-            font-size: Theme.font-size-label-m;
-            font-weight: 500;
-            color: #ffffff;
-        }
-        Text {
-            x: 0;
-            y: 20px;
-            width: parent.width;
-            text: App.queue-title;
-            overflow: elide;
-            font-family: "YS Music Headline";
-            font-size: Theme.font-size-headline-m;
-            font-weight: 700;
-            color: #ffffff;
-        }
-        QueueRow {
-            x: 0;
-            y: 70px;
-            width: parent.width;
-            current: true;
-            item: {
-                title: App.title,
-                version: App.track-version,
-                artists: App.artists,
-                duration: App.format-time(App.duration),
-                cover: App.cover,
-                explicit: App.track-explicit,
-                available: true,
-            };
-            clicked => { App.play-pause(); }
-        }
-        if App.queue.length > 0: Text {
-            x: 0;
-            y: 152px;
-            text: T.t("Далее в очереди");
-            font-size: Theme.font-size-label-m;
-            font-weight: 500;
-            color: #ffffff;
-        }
-        for q[i] in App.queue: QueueRow {
-            x: 0;
-            y: 180px + i * 56px;
-            width: parent.width;
-            item: q;
-            clicked => { App.jump-queue(i); }
+        Flickable {
+            content-height: 152px + App.queue.length * 56px + 40px;
+            Text {
+                x: 0;
+                y: 0;
+                text: T.t("Сейчас играет ") + App.queue-header;
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+                color: #ffffff;
+            }
+            Text {
+                x: 0;
+                y: 20px;
+                width: parent.width;
+                text: App.queue-title;
+                overflow: elide;
+                font-family: "YS Music Headline";
+                font-size: Theme.font-size-headline-m;
+                font-weight: 700;
+                color: #ffffff;
+            }
+            QueueRow {
+                pointer-active: queue-pointer.has-hover;
+                pointer-x: queue-pointer.absolute-position.x + queue-pointer.mouse-x;
+                pointer-y: queue-pointer.absolute-position.y + queue-pointer.mouse-y;
+                x: 0;
+                y: 70px;
+                width: parent.width;
+                current: true;
+                item: {
+                    title: App.title,
+                    version: App.track-version,
+                    artists: App.artists,
+                    duration: App.format-time(App.duration),
+                    cover: App.cover,
+                    explicit: App.track-explicit,
+                    available: true,
+                };
+                clicked => { App.play-pause(); }
+            }
+            if App.queue.length > 0: Text {
+                x: 0;
+                y: 152px;
+                text: T.t("Далее в очереди");
+                font-size: Theme.font-size-label-m;
+                font-weight: 500;
+                color: #ffffff;
+            }
+            for q[i] in App.queue: QueueRow {
+                pointer-active: queue-pointer.has-hover;
+                pointer-x: queue-pointer.absolute-position.x + queue-pointer.mouse-x;
+                pointer-y: queue-pointer.absolute-position.y + queue-pointer.mouse-y;
+                x: 0;
+                y: 180px + i * 56px;
+                width: parent.width;
+                item: q;
+                clicked => { App.jump-queue(i); }
+            }
         }
     }
 

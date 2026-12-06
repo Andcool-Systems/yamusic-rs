@@ -32,6 +32,14 @@ use std::time::{Duration, Instant};
 
 const SEARCH_TRACK_KIND: &str = "track";
 
+fn search_card_block(block: &str) -> Option<crate::api::SearchBlock> {
+    match block {
+        "sr-artists" => Some(crate::api::SearchBlock::Artist),
+        "sr-albums" => Some(crate::api::SearchBlock::Album),
+        _ => None,
+    }
+}
+
 struct ListDownload {
     uid: String,
     list_key: String,
@@ -103,6 +111,7 @@ struct State {
     toast_timer: Option<Timer>,
     cards: HashMap<String, Vec<Card>>,
     search_shown: Option<Arc<Data>>,
+    search_history_shown: Option<Arc<Data>>,
     results_key: Option<String>,
     results_shown: Option<Arc<Data>>,
     results: Vec<Track>,
@@ -184,6 +193,7 @@ struct Ctx {
     images: Images,
     tracks: Rc<VecModel<TrackItem>>,
     list_covers: RefCell<covers::Recent>,
+    search_history_timer: Timer,
     st: RefCell<State>,
 }
 
@@ -390,7 +400,13 @@ impl Ctx {
         }
         let started = self.st.borrow().started;
         app.set_has_track(started && s.track.is_some());
+        app.set_current_track_id(s.track.as_ref().filter(|_| started).map_or_else(SharedString::new, |track| track.id.as_str().into()));
         app.set_playing(s.playing);
+        app.set_current_playlist_target(if started && s.track.is_some() {
+            playlist_cards::playlist_playback_target(&s.source).map(SharedString::from).unwrap_or_default()
+        } else {
+            SharedString::new()
+        });
         #[cfg(windows)]
         crate::thumbbar::update(ui.window(), started && s.track.is_some(), s.playing);
         self.update_source(&s.source);
@@ -501,10 +517,6 @@ impl Ctx {
                 });
             }
             self.update_list_current();
-            if app.get_page() == Page::History {
-                self.schedule_history_refresh();
-                self.refresh_history();
-            }
         }
     }
 
@@ -515,6 +527,9 @@ impl Ctx {
         self.st.borrow_mut().net = Some(net.clone());
         self.st.borrow_mut().uid = uid.to_string();
         net.get("collection");
+        if self.ui().global::<App>().get_page() == Page::Search {
+            self.refresh_search_history(true);
+        }
 
         let weak = self.ui.clone();
         let api = net.api.clone();
@@ -681,6 +696,12 @@ impl Ctx {
             Page::Search => {
                 let text = app.get_search_text();
                 let tracks_only = key.as_deref() == Some(SEARCH_TRACK_KIND) && !text.trim().is_empty();
+                if from != Page::Search {
+                    self.search_history_timer.start(TimerMode::Repeated, Duration::from_secs(10), || {
+                        with_ctx(|c| c.refresh_search_history(true));
+                    });
+                    self.refresh_search_history(true);
+                }
                 self.refresh_search();
                 if app.get_search_tracks_only() != tracks_only {
                     app.set_search_tracks_only(tracks_only);
@@ -902,6 +923,7 @@ impl Ctx {
             Page::Collection => self.refresh_collection(),
             Page::Search => {
                 self.refresh_search();
+                self.refresh_search_history(false);
                 self.refresh_results();
             }
             Page::Artist => self.refresh_artist(),
@@ -1361,7 +1383,7 @@ impl Ctx {
             let Data::List(l) = &*data else { return None };
             // Трек из другого списка подсвечивается на странице своего альбома, как у оригинала (#188).
             let same_list = matches!(&s.source, Source::List { id, .. } if *id == Self::list_id(l));
-            if !same_list && l.kind != ListKind::Album {
+            if !same_list && !matches!(l.kind, ListKind::Album | ListKind::Likes) {
                 return None;
             }
             let tid = &s.track.as_ref()?.id;
@@ -1512,8 +1534,12 @@ impl Ctx {
 
     /// Пользователь что-то включил: показать плеер и снять с паузы.
     fn start(self: &Rc<Self>) {
-        self.st.borrow_mut().started = true;
         self.player.send(Cmd::Resume);
+        self.show_started_player();
+    }
+
+    fn show_started_player(self: &Rc<Self>) {
+        self.st.borrow_mut().started = true;
         self.st.borrow_mut().track_id = None;
         self.sync_player();
     }
@@ -2226,6 +2252,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
         images: Images::new(lite),
         tracks,
         list_covers: Default::default(),
+        search_history_timer: Timer::default(),
         st: RefCell::new(State {
             cfg,
             dark,
@@ -2268,6 +2295,7 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             toast_timer: None,
             cards: HashMap::new(),
             search_shown: None,
+            search_history_shown: None,
             results_key: None,
             results_shown: None,
             results: Vec::new(),
@@ -2450,6 +2478,10 @@ pub fn run(start_hidden: bool) -> Result<(), slint::PlatformError> {
             let Some(data) = c.collection() else { return };
             let Data::Collection(col) = &*data else { return };
             let Some(t) = col.likes_preview.get(i as usize).cloned() else { return };
+            if c.player.state().track.as_ref().is_some_and(|current| current.id == t.id) {
+                c.player.send(Cmd::PlayPause);
+                return;
+            }
             let full = c.st.borrow().net.as_ref().and_then(|n| n.get("likes")).and_then(|r| r.ok());
             let tracks = match full.as_deref() {
                 Some(Data::List(l)) => l.tracks.clone(),
@@ -3295,6 +3327,10 @@ impl Ctx {
         let Some(c) = card else { return };
         // If this is a track card, play the specific track
         if let Some(track) = &c.track {
+            if block == "search-history" && self.player.state().track.as_ref().is_some_and(|current| current.id == track.id) {
+                self.player.send(Cmd::PlayPause);
+                return;
+            }
             self.play_tracks(vec![track.clone()], 0, ListKind::Tracks, block, &c.title);
             return;
         }
@@ -3327,17 +3363,41 @@ impl Ctx {
         }
         let card = self.st.borrow().cards.get(block).and_then(|c| c.get(i).cloned());
         if let Some(c) = card {
+            if let Some(section) = search_card_block(block) {
+                self.send_search_feedback(section, i, crate::api::SearchClick::Navigate);
+            }
             self.open_target(&c.target, &c.title);
         }
     }
 
     // ---------- поиск ----------
 
+    /// Сразу ставит событие поиска на фоновую отправку, не задерживая обработку клика.
+    fn send_search_feedback(&self, block: crate::api::SearchBlock, i: usize, click: crate::api::SearchClick) {
+        if let Some(send) = self.search_feedback_job(block, i, click) {
+            send();
+        }
+    }
+
+    /// Готовит отложенную отправку события по показанной выдаче.
+    /// Тело запроса фиксируется до смены страницы или результатов поиска.
+    fn search_feedback_job(&self, block: crate::api::SearchBlock, i: usize, click: crate::api::SearchClick) -> Option<Box<dyn FnOnce() + Send>> {
+        if self.ui().global::<App>().get_page() != Page::Search {
+            return None;
+        }
+        let st = self.st.borrow();
+        let (Some(net), Some(Data::Search(search))) = (st.net.as_ref(), st.results_shown.as_deref()) else { return None };
+        let body = search.feedback(block, i, click, chrono::Utc::now())?;
+        let api = net.api.clone();
+        Some(Box::new(move || {
+            let _ = std::thread::Builder::new().spawn(move || api.search_feedback(&body));
+        }))
+    }
+
     fn refresh_search(self: &Rc<Self>) {
         let ui = self.ui();
         let app = ui.global::<App>();
         let Some(net) = self.st.borrow().net.clone() else { return };
-        net.refresh("search-landing");
         match net.get("search-landing") {
             None => app.set_search_loading(true),
             Some(Err(e)) => {
@@ -3355,7 +3415,6 @@ impl Ctx {
                 app.set_search_mixes(self.card_model("search-mixes", &l.mixes, 112.0));
                 app.set_search_missed(self.card_model("search-missed", &l.missed, 186.0));
                 app.set_search_newpl(self.card_model("search-newpl", &l.new_playlists, 186.0));
-                app.set_search_history(self.card_model("search-history", &l.history, 186.0));
                 let tracks: Vec<Track> = l.chart.iter().map(|c| c.track.clone()).collect();
                 let rows = Rc::new(VecModel::from(
                     l.chart
@@ -3387,6 +3446,22 @@ impl Ctx {
                 self.st.borrow_mut().chart = tracks;
             }
         }
+    }
+
+    fn refresh_search_history(self: &Rc<Self>, request: bool) {
+        let Some(net) = self.st.borrow().net.clone() else { return };
+        if request {
+            net.refresh("search-history");
+        } else if net.peek("search-history").is_none() {
+            return;
+        }
+        let Some(Ok(data)) = net.get("search-history") else { return };
+        let Data::SearchHistory(cards) = &*data else { return };
+        if self.st.borrow().search_history_shown.as_ref().is_some_and(|shown| Arc::ptr_eq(shown, &data)) {
+            return;
+        }
+        self.st.borrow_mut().search_history_shown = Some(data.clone());
+        self.ui().global::<App>().set_search_history(self.card_model("search-history", cards, 186.0));
     }
 
     fn search_now(self: &Rc<Self>, text: String) {
@@ -3431,9 +3506,9 @@ impl Ctx {
         let (Some(net), Some(key)) = (net, key) else { return };
         match net.get(&key) {
             None => app.set_results_loading(true),
-            Some(Err(e)) => {
+            Some(Err(_)) => {
                 app.set_results_loading(false);
-                self.toast(format!("Поиск не удался: {e}"));
+                self.toast("Поиск не удался");
             }
             Some(Ok(data)) => {
                 app.set_results_loading(false);
@@ -5023,7 +5098,9 @@ impl Ctx {
                 }
             }
             Page::Search => {
+                self.search_history_timer.stop();
                 st.search_shown = None;
+                st.search_history_shown = None;
                 st.results_shown = None;
                 drop(st);
                 for f in [App::set_search_mixes, App::set_search_missed, App::set_search_newpl, App::set_search_history, App::set_sr_artists, App::set_sr_albums, App::set_sr_playlists] {
@@ -5526,8 +5603,23 @@ fn register_extra(app: &App) {
     });
     app.on_play_result(|i| {
         with_ctx(|c| {
+            let Ok(i) = usize::try_from(i) else { return };
             let tracks = c.st.borrow().results.clone();
-            c.play_tracks(tracks, i.max(0) as usize, ListKind::Tracks, "search", "Поиск");
+            if tracks.get(i).is_none() { return; }
+            let on_play = c.search_feedback_job(crate::api::SearchBlock::Track, i, crate::api::SearchClick::Play);
+            c.st.borrow_mut().started = true;
+            c.player.send(Cmd::PlaySearchResult { tracks, index: i, on_play });
+        })
+    });
+    app.on_play_result_card(|block, i| {
+        with_ctx(|c| {
+            let (Some(section), Ok(i)) = (search_card_block(&block), usize::try_from(i)) else { return };
+            let card = c.st.borrow().cards.get(block.as_str()).and_then(|cards| cards.get(i)).cloned();
+            let Some(card) = card else { return };
+            let target = playlist_cards::card_target(&card.target, &card.kind);
+            if target.is_empty() { return; }
+            c.send_search_feedback(section, i, crate::api::SearchClick::Play);
+            c.playlist_card_action(PlaylistCardAction::Play, &target, &card.title, 0.0, 0.0);
         })
     });
     app.on_like_result(|i| {
@@ -5866,6 +5958,147 @@ fn cutout_bottom_fades_to_transparent() {
 
 #[cfg(test)]
 #[test]
+fn playlist_card_hover_fades_to_a_white_play_button() {
+    use slint::platform::WindowEvent;
+
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { renderer_name: Some("skia".into()), mock_time: true, ..Default::default() },
+    )))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<App>();
+    app.set_motion(false);
+    app.set_page(Page::Search);
+    app.set_search_text("query".into());
+    app.set_sr_playlists(ModelRc::from(Rc::new(VecModel::from(vec![CardItem {
+        title: "Playlist".into(), playlist_target: "playlist:42:1003".into(), ..Default::default()
+    }]))));
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let move_to = |x, y| window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    let capture = || {
+        let image = window.take_snapshot().unwrap();
+        image.as_slice().chunks_exact(image.width() as usize)
+            .skip(240).take(140).flat_map(|row| row[275..320].iter().copied()).collect::<Vec<_>>()
+    };
+    let advance = |ms| i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+    move_to(240.0, 344.0);
+    let idle = capture();
+    app.set_motion(true);
+    move_to(300.0, 344.0);
+    let _ = capture();
+    advance(100);
+    let entering = capture();
+    advance(400);
+    let hovered = capture();
+    let sample = hovered.iter().zip(&idle).position(|(on, off)| {
+        (on.r, on.g, on.b) == (255, 255, 255) && off.r < 100
+    }).expect("Play must have a white background");
+    assert!(idle[sample].r < entering[sample].r && entering[sample].r < hovered[sample].r, "Play must fade in");
+    app.set_current_playlist_target("playlist:42:1003".into());
+    app.set_playing(true);
+    assert_eq!(capture()[sample], hovered[sample], "Pause must keep the same white background");
+    move_to(240.0, 344.0);
+    let _ = capture();
+    advance(100);
+    let leaving = capture();
+    advance(400);
+    assert!(idle[sample].r < leaving[sample].r && leaving[sample].r < hovered[sample].r, "Pause must fade out");
+    assert_eq!(capture()[sample], idle[sample]);
+}
+
+#[cfg(test)]
+#[test]
+fn search_feedback_pointer_routes_separate_play_and_navigation() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(Default::default()))).unwrap();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<App>();
+    app.set_motion(false);
+    app.set_page(Page::Search);
+    app.set_search_text("query".into());
+    app.set_sr_tracks(ModelRc::from(Rc::new(VecModel::from(vec![TrackItem {
+        id: "1".into(), title: "Track".into(), ..Default::default()
+    }]))));
+    app.set_sr_artists(ModelRc::from(Rc::new(VecModel::from(vec![CardItem {
+        title: "Artist".into(), round: true, playlist_target: "artist:2".into(), ..Default::default()
+    }]))));
+    app.set_sr_albums(ModelRc::from(Rc::new(VecModel::from(vec![CardItem {
+        title: "Album".into(), playlist_target: "album:3:album".into(), ..Default::default()
+    }]))));
+
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    let track = actions.clone();
+    app.on_play_result(move |i| track.borrow_mut().push(("play", "results".to_string(), i)));
+    let card = actions.clone();
+    app.on_play_result_card(move |block, i| card.borrow_mut().push(("play", block.to_string(), i)));
+    let open = actions.clone();
+    app.on_open_card(move |block, i| open.borrow_mut().push(("open", block.to_string(), i)));
+
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1280.0, 1100.0));
+    let click = |x, y| {
+        let position = slint::LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        window.dispatch_event(WindowEvent::PointerMoved { position });
+        window.dispatch_event(WindowEvent::PointerPressed { position, button });
+        window.dispatch_event(WindowEvent::PointerReleased { position, button });
+    };
+    click(289.0, 196.0);
+    click(300.0, 340.0);
+    click(362.0, 458.0);
+    click(380.0, 680.0);
+    click(305.0, 788.0);
+    let actions = actions.borrow();
+    let actions: Vec<_> = actions.iter().map(|(action, block, index)| (*action, block.as_str(), *index)).collect();
+    assert_eq!(actions, [
+        ("play", "results", 0), ("open", "sr-artists", 0), ("play", "sr-artists", 0),
+        ("open", "sr-albums", 0), ("play", "sr-albums", 0),
+    ]);
+}
+
+#[cfg(test)]
+#[test]
+fn fullscreen_queue_keeps_playback_hover_after_refresh() {
+    use slint::platform::WindowEvent;
+
+    slint::platform::set_platform(Box::new(i_slint_backend_testing::TestingBackend::new(
+        i_slint_backend_testing::TestingBackendOptions { renderer_name: Some("skia".into()), mock_time: true, ..Default::default() },
+    )))
+    .unwrap();
+    let ui = AppWindow::new().unwrap();
+    let app = ui.global::<App>();
+    app.set_motion(false);
+    app.set_page(Page::Wave);
+    app.set_fullscreen(true);
+    app.set_fs_mode(1);
+    app.set_playing(true);
+    let refresh = || app.set_queue(ModelRc::from(Rc::new(VecModel::from(vec![TrackItem {
+        id: "next".into(), title: "Next track".into(), ..Default::default()
+    }]))));
+    refresh();
+    let window = ui.window();
+    window.set_size(slint::LogicalSize::new(1280.0, 800.0));
+    let move_to = |x, y| window.dispatch_event(WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+    let pixel = |x, y| {
+        let image = window.take_snapshot().unwrap();
+        image.as_slice()[y * image.width() as usize + x]
+    };
+    move_to(600.0, 243.0);
+    let idle = pixel(641, 243);
+    move_to(650.0, 243.0);
+    let hovered = pixel(641, 243);
+    assert_eq!((hovered.r, hovered.g, hovered.b), (255, 255, 255), "current row must show Pause on hover");
+    assert_ne!((idle.r, idle.g, idle.b), (255, 255, 255));
+    move_to(650.0, 353.0);
+    refresh();
+    let hovered = pixel(641, 353);
+    assert_eq!((hovered.r, hovered.g, hovered.b), (255, 255, 255), "upcoming row must keep Play on hover after refresh");
+}
+
+#[cfg(test)]
+#[test]
 fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls() {
     use slint::platform::{PointerEventButton, WindowEvent};
 
@@ -5884,22 +6117,26 @@ fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls()
     icons.set_like_small(icon(8, 4));
     icons.set_liked_small(icon(4, 8));
     icons.set_more_small(icon(8, 2));
+    icons.set_exclamation(icon(8, 8));
     app.set_motion(false);
     app.set_page(Page::Search);
     app.set_search_tab(1);
     let track = TrackItem {
         id: "42".into(),
         title: "Track title".into(),
+        explicit: true,
         duration: "3:45".into(),
         artist_names: ModelRc::from(Rc::new(VecModel::from(vec![SharedString::from("First"), SharedString::from("Second")]))),
         ..Default::default()
     };
-    app.set_search_history(ModelRc::from(Rc::new(VecModel::from(vec![
-        CardItem { title: "Album".into(), ..Default::default() },
+    let history = vec![
+        CardItem { title: "Album".into(), explicit: true, ..Default::default() },
         CardItem { track: track.clone(), ..Default::default() },
         CardItem { title: "Artist".into(), round: true, ..Default::default() },
         CardItem { track: TrackItem { id: "84".into(), title: "Other track".into(), ..Default::default() }, ..Default::default() },
-    ]))));
+    ];
+    let refresh_history = || app.set_search_history(ModelRc::from(Rc::new(VecModel::from(history.clone()))));
+    refresh_history();
     let calls = Rc::new(RefCell::new(Vec::new()));
     let played = calls.clone();
     app.on_play_search_history(move |i| played.borrow_mut().push(("play", i, 0)));
@@ -5944,6 +6181,52 @@ fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls()
             .flat_map(|row| row[x..x + w].iter().copied()).collect::<Vec<_>>()
     };
     move_to(248.0, 303.0);
+    let preview = || crop(265, 320, 24, 24);
+    let unselected = preview();
+    app.set_current_track_id("42".into());
+    assert!(preview() != unselected, "selected paused track must show Play without hover");
+    app.set_playing(true);
+    let yellow = || preview().iter().filter(|p| p.r == 255 && p.g == 255 && p.b == 0).count();
+    assert!(yellow() > 0, "playing track must show a yellow dot without hover");
+    app.set_motion(true);
+    let initial = yellow();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(350));
+    assert!(yellow() < initial, "dot must shrink at the midpoint");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(350));
+    assert_eq!(yellow(), initial, "dot must repeat after 700 ms");
+    let button_pixel = || crop(269, 332, 1, 1)[0].r;
+    let hidden = button_pixel();
+    let advance = |ms| i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(ms));
+    move_to(430.0, 332.0);
+    let _ = button_pixel();
+    advance(100);
+    let fading_in = button_pixel();
+    advance(400);
+    let visible = button_pixel();
+    assert!(hidden < fading_in && fading_in < visible, "Pause must fade in: {hidden}, {fading_in}, {visible}");
+    move_to(248.0, 303.0);
+    let _ = button_pixel();
+    advance(100);
+    let fading_out = button_pixel();
+    advance(400);
+    assert!(hidden < fading_out && fading_out < visible && button_pixel() == hidden, "Pause must fade out");
+    app.set_motion(false);
+    move_to(277.0, 332.0);
+    assert_eq!(yellow(), 0, "hover must hide the yellow dot");
+    let pause = preview();
+    refresh_history();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(400));
+    assert!(preview() == pause, "Pause must remain visible with a stationary pointer after refresh");
+    let toggles = Rc::new(Cell::new(0));
+    let toggle_count = toggles.clone();
+    app.on_play_pause(move || toggle_count.set(toggle_count.get() + 1));
+    click(277.0, 332.0);
+    assert_eq!(toggles.get(), 1);
+    assert!(calls.borrow().is_empty(), "Pause must not restart the track");
+    app.set_playing(false);
+    assert!(preview() != pause, "paused track must show Play instead of Pause");
+    app.set_current_track_id("".into());
+    move_to(248.0, 303.0);
     let idle = crop(300, 308, 1, 1);
     let duration = crop(689, 318, 35, 26);
     let cover = crop(260, 316, 34, 32);
@@ -5952,15 +6235,126 @@ fn search_history_rows_route_pointer_actions_and_keep_hover_on_nested_controls()
     assert_ne!(hot, idle);
     assert!(crop(689, 318, 35, 26) != duration);
     assert!(crop(260, 316, 34, 32) != cover);
-    let artist_ink = crop(310, 333, 31, 17);
+    let first_artist = || crop(310, 333, 31, 17);
+    let second_artist = || crop(350, 333, 35, 17);
+    let first_ink = first_artist();
+    let second_ink = second_artist();
+    let settle = || i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(400));
     move_to(315.0, 341.0);
-    assert!(crop(310, 333, 31, 17) != artist_ink);
+    let first_hover = first_artist();
+    assert!(first_hover != first_ink, "first artist should highlight on entry");
+    settle();
+    assert!(first_artist() == first_hover, "first artist should stay highlighted at rest");
+    assert!(second_artist() == second_ink, "only first artist should highlight");
+    refresh_history();
+    settle();
+    assert_eq!(crop(300, 308, 1, 1), hot);
+    assert!(first_artist() == first_hover, "first artist should stay highlighted when History refreshes under a stationary pointer");
+    move_to(355.0, 341.0);
+    let second_hover = second_artist();
+    assert!(second_hover != second_ink, "second artist should highlight on entry");
+    settle();
+    assert!(first_artist() == first_ink, "first artist should clear on transfer");
+    assert!(second_artist() == second_hover, "second artist should stay highlighted at rest");
+    move_to(430.0, 341.0);
+    settle();
+    assert!(first_artist() == first_ink && second_artist() == second_ink, "artist hover should clear within the row");
     for x in [277.0, 315.0, 352.0, 643.0, 706.0] {
         move_to(x, 332.0);
         assert_eq!(crop(300, 308, 1, 1), hot);
         i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(250));
         assert_eq!(crop(300, 308, 1, 1), hot);
     }
+    let mut hover_failures = Vec::new();
+    for (name, point, rest, region) in [
+        ("track heart", (643.0, 332.0), (430.0, 324.0), (633, 321, 20, 22)),
+        ("track menu", (706.0, 332.0), (430.0, 324.0), (696, 321, 20, 22)),
+        ("track play scale", (277.0, 332.0), (260.0, 332.0), (260, 316, 34, 32)),
+        ("track title", (315.0, 321.0), (430.0, 321.0), (309, 313, 90, 18)),
+        ("album title", (315.0, 265.0), (430.0, 265.0), (309, 257, 90, 20)),
+        ("artist title", (824.0, 265.0), (939.0, 265.0), (818, 257, 90, 22)),
+        ("album cover play scale", (260.0, 276.0), (430.0, 276.0), (260, 260, 34, 32)),
+        ("artist cover play scale", (769.0, 276.0), (939.0, 276.0), (769, 260, 34, 32)),
+    ] {
+        let capture = || crop(region.0, region.1, region.2, region.3);
+        move_to(rest.0, rest.1);
+        settle();
+        let normal = capture();
+        move_to(point.0, point.1);
+        let hovered = capture();
+        if hovered == normal {
+            hover_failures.push(format!("{name}: no hover on entry"));
+        }
+        settle();
+        if capture() != hovered {
+            hover_failures.push(format!("{name}: hover changed at rest"));
+        }
+        refresh_history();
+        settle();
+        if capture() != hovered {
+            hover_failures.push(format!("{name}: hover changed after replacement"));
+        }
+        move_to(rest.0, rest.1);
+        settle();
+        if capture() != normal {
+            hover_failures.push(format!("{name}: hover did not clear on transfer"));
+        }
+    }
+    for (name, y) in [("track", 320), ("album", 264)] {
+        move_to(430.0, y as f32);
+        assert!(!app.get_hint_open());
+        let normal = crop(340, y - 8, 105, 18);
+        let mark_x = (340..420).find(|&x| {
+            move_to(x as f32, y as f32);
+            app.get_hint_open()
+        }).unwrap_or_else(|| panic!("{name}: explicit hint did not open on entry"));
+        let highlighted = crop(340, y - 8, 105, 18);
+        assert!(highlighted != normal, "{name}: explicit mark should highlight");
+        settle();
+        assert!(app.get_hint_open(), "{name}: explicit hint closed at rest");
+        refresh_history();
+        settle();
+        assert!(app.get_hint_open(), "{name}: explicit hint closed on refresh");
+        assert!(crop(340, y - 8, 105, 18) == highlighted, "{name}: explicit highlight changed on refresh");
+        click(mark_x as f32, y as f32);
+        assert!(calls.borrow().is_empty(), "{name}: clicking the mark activated the row");
+        move_to(430.0, y as f32);
+        settle();
+        assert!(!app.get_hint_open(), "{name}: explicit hint did not close on exit");
+        assert!(crop(340, y - 8, 105, 18) == normal, "{name}: explicit highlight did not clear on exit");
+    }
+    app.set_motion(true);
+    for (name, x) in [("album", 271), ("artist", 780)] {
+        let play_pixel = || crop(x, 270, 1, 1)[0].r;
+        move_to(248.0, 247.0);
+        settle();
+        let hidden = play_pixel();
+        move_to(x as f32 + 6.0, 276.0);
+        let _ = play_pixel();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(120));
+        let fading_in = play_pixel();
+        settle();
+        let visible = play_pixel();
+        refresh_history();
+        settle();
+        if play_pixel() != visible {
+            hover_failures.push(format!("{name}: Play did not stay visible after replacement"));
+        }
+        move_to(248.0, 247.0);
+        let _ = play_pixel();
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(120));
+        let fading_out = play_pixel();
+        settle();
+        if !(hidden < fading_in && fading_in < visible
+            && hidden < fading_out && fading_out < visible && play_pixel() == hidden)
+        {
+            hover_failures.push(format!("{name}: Play fade pixels: {hidden}, {fading_in}, {visible}, {fading_out}, {}", play_pixel()));
+        }
+    }
+    app.set_motion(false);
+    move_to(706.0, 332.0);
+    assert!(hover_failures.is_empty(), "{}", hover_failures.join("\n"));
+
     let unliked = crop(633, 321, 20, 22);
     let other_unliked = crop(1142, 321, 20, 22);
     app.set_likes_revision(1);

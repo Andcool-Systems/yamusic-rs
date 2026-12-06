@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { Icons, Icon, Cover, Pic, Shimmer, ExplicitMark, NavCircle, ScrollBar } from "widgets.slint";
 import { T, App, LBlock, LCard, LTab, ChartRow, TrackItem } from "state.slint";
-import { TrackRow, ChartLine } from "rows.slint";
+import { TrackRow, ChartLine, RowHoverPointer } from "rows.slint";
 import { CarouselArrow, CardPlay, PlaylistCardActions } from "shelf.slint";
 
 // Заголовок блока: 24/26, стрелка «Смотреть всё», описание 14/20, обложка 58 слева (Премьера).
@@ -215,7 +215,8 @@ component LTile inherits Rectangle {
         height: root.size;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.open(); }
-        if ta.has-hover && !root.card.round && root.card.playlist-target != "": PlaylistCardActions {
+        if !root.card.round && root.card.playlist-target != "": PlaylistCardActions {
+            hot: ta.has-hover;
             target: root.card.playlist-target;
             title: root.card.title;
         }
@@ -818,6 +819,7 @@ component ConcertGrid inherits Rectangle {
 
 // Треки в две колонки по четыре (Премьера, Искра), листаются стрелками.
 component TrackColumns inherits Rectangle {
+    in property <RowHoverPointer> hover-pointer;
     in property <LBlock> block;
     in property <int> index;
     property <length> col-w: (self.width - 24px) / 2;
@@ -846,6 +848,7 @@ component TrackColumns inherits Rectangle {
             y: mod(i, 4) * 56px;
             width: root.col-w;
             visible: floor(i / 8) == root.page;
+            hover-pointer: { tracked: true, active: self.visible && root.hover-pointer.active, x: root.hover-pointer.x, y: root.hover-pointer.y };
             item: t;
             block: "L" + root.index;
             index: i;
@@ -861,6 +864,7 @@ component TrackColumns inherits Rectangle {
             y: mod(i, 4) * 56px;
             width: root.col-w;
             visible: floor(i / 8) == root.page;
+            hover-pointer: { tracked: true, active: self.visible && root.hover-pointer.active, x: root.hover-pointer.x, y: root.hover-pointer.y };
             line: r;
             index: i;
             block: "L" + root.index;
@@ -1171,6 +1175,7 @@ component BlockView inherits VerticalLayout {
     // Курсор над страницей (в координатах колонки блоков): стрелки карусели видны только у блока под ним.
     in property <bool> pointer-in;
     in property <length> pointer-y;
+    in property <RowHoverPointer> track-pointer;
     // Видимая часть колонки: карточки блоков за её краями не создаются.
     in property <length> view-y;
     in property <length> view-height;
@@ -1196,7 +1201,11 @@ component BlockView inherits VerticalLayout {
     if k == "IN_STYLE": Cards { block: root.block; index: root.index; near: root.near; size: 186px; with-tabs: true; }
     if k == "CONCERTS_PERSONAL" || k == "CONCERTS_TOP" || k == "VIEWED_CONCERTS" || k == "CONCERTS_BIG": Concerts { block: root.block; index: root.index; near: root.near; }
     if k == "CONCERTS_GRID": ConcertGrid { block: root.block; index: root.index; view-y: root.view-y - root.y; view-height: root.view-height; }
-    if k == "SMART_OPEN_PLAYLIST" || k == "OPEN_PLAYLIST" || k == "NON_MUSIC_OPEN_PLAYLIST" || k == "CHART_TRACKS": TrackColumns { block: root.block; index: root.index; }
+    if k == "SMART_OPEN_PLAYLIST" || k == "OPEN_PLAYLIST" || k == "NON_MUSIC_OPEN_PLAYLIST" || k == "CHART_TRACKS": TrackColumns {
+        block: root.block;
+        index: root.index;
+        hover-pointer: root.track-pointer;
+    }
     if k == "DONATIONS": Donations { block: root.block; index: root.index; near: root.near; }
     if k == "NEUROMUSIC": Neuro { block: root.block; index: root.index; }
     if k == "MIXES_MUSIC" || k == "MIXES_GRID": Mixes { block: root.block; index: root.index; near: root.near; }
@@ -1264,7 +1273,21 @@ export component LandingPage inherits Rectangle {
                 height: 400px;
                 for i in 5: Shimmer { x: i * 207px; y: 0; width: 191px; height: 191px; border-radius: Theme.radius-size-l; }
             }
-            for b[i] in App.landing-blocks: BlockView { block: b; index: i; view-y: -flick.content-y; view-height: flick.height; pointer-in: hover.has-hover; pointer-y: hover.mouse-y; }
+            for b[i] in App.landing-blocks: BlockView {
+                block: b;
+                index: i;
+                view-y: -flick.content-y;
+                view-height: flick.height;
+                pointer-in: hover.has-hover;
+                pointer-y: hover.mouse-y;
+                track-pointer: {
+                    tracked: true,
+                    active: hover.has-hover && hover.mouse-y >= -flick.content-y + (root.sticky ? 60px : 0px)
+                        && hover.mouse-y < -flick.content-y + flick.height,
+                    x: hover.absolute-position.x + hover.mouse-x,
+                    y: hover.absolute-position.y + hover.mouse-y,
+                };
+            }
         }
         }
     }
@@ -1306,7 +1329,7 @@ export component LandingPage inherits Rectangle {
 }
 
 // Чарт: «‹ Чарт», 100 треков с местом и движением.
-export component ChartPage inherits Rectangle {
+export component ChartPage inherits TouchArea {
     property <length> pad: 25px;
     flick := Flickable {
         width: root.width;
@@ -1341,6 +1364,7 @@ export component ChartPage inherits Rectangle {
                 x: 44px;
                 width: parent.width - 44px - 9px;
                 item: r.item;
+                hover-pointer: { tracked: true, active: root.has-hover && root.mouse-y >= (root.sticky ? 70px : 0px), x: root.absolute-position.x + root.mouse-x, y: root.absolute-position.y + root.mouse-y };
                 block: "chart-page";
                 index: i;
                 background: transparent;

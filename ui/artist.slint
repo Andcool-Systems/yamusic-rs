@@ -37,7 +37,7 @@ component PillAction inherits Rectangle {
     }
 }
 
-export component ArtistPage inherits Rectangle {
+export component ArtistPage inherits TouchArea {
     property <length> pad: 25px;
     property <length> text-x: pad + 204px + 28px;
 
@@ -194,6 +194,11 @@ export component ArtistPage inherits Rectangle {
                     y: 44px + i * 56px;
                     width: parent.tw;
                     item: t;
+                    property <length> pointer-x: root.absolute-position.x + root.mouse-x;
+                    property <length> pointer-y: root.absolute-position.y + root.mouse-y;
+                    hot: root.has-hover && pointer-x >= self.absolute-position.x && pointer-x < self.absolute-position.x + self.width
+                        && pointer-y >= self.absolute-position.y && pointer-y < self.absolute-position.y + self.height;
+                    hover-pointer: { tracked: true, active: self.hot, x: pointer-x, y: pointer-y };
                     block: "ar-popular";
                     index: i;
                     current: i == App.ar-current;

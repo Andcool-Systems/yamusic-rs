@@ -96,7 +96,6 @@ export struct HistRow {
     arrow: bool,
     pos: string,
     item: TrackItem,
-    track-index: int,
 }
 
 export struct HistTab {
@@ -309,6 +308,8 @@ export global App {
     in property <color> tint: #1c2a40;
     in property <color> accent: #3d5c8f;
     in property <bool> playing;
+    in property <string> current-track-id;
+    in property <string> current-playlist-target;
     in property <bool> loading;
     in property <float> position;
     in property <float> duration;
@@ -692,6 +693,7 @@ export global App {
     callback play-chart(int);
     callback like-chart(int);
     callback play-result(int);
+    callback play-result-card(string, int);
     callback like-result(int);
     callback play-search-history(int);
     callback like-search-history(int);

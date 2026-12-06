@@ -90,12 +90,11 @@ component GroupHeader inherits Rectangle {
     }
 }
 
-export component HistoryPage inherits Rectangle {
+export component HistoryPage inherits TouchArea {
     property <length> pad: 25px;
     // Прокрутка начинается под вкладками; первый день на 16px ниже.
     property <length> top: 125px;
     property <length> row-x: pad - 8px;
-    property <length> col-w: (root.width - 2 * root.pad - 24px) / 2;
 
     flick := Flickable {
         y: root.top;
@@ -129,18 +128,30 @@ export component HistoryPage inherits Rectangle {
                 open => { App.hist-open(idx); }
             }
             if r.kind == 2: TrackRow {
-                x: pad + mod(r.track-index, 2) * (root.col-w + 24px);
-                width: root.col-w;
+                x: root.row-x;
+                width: parent.width - root.row-x - 33px;
                 item: r.item;
+                property <length> pointer-x: root.absolute-position.x + root.mouse-x;
+                property <length> pointer-y: root.absolute-position.y + root.mouse-y;
+                hot: root.has-hover && root.mouse-y >= root.top && root.mouse-y < root.height
+                    && pointer-x >= self.absolute-position.x && pointer-x < self.absolute-position.x + self.width
+                    && pointer-y >= self.absolute-position.y && pointer-y < self.absolute-position.y + self.height;
+                hover-pointer: { tracked: true, active: self.hot, x: pointer-x, y: pointer-y };
                 block: "history";
                 index: idx;
                 play => { App.hist-play(idx); }
                 like => { App.hist-like(idx); }
             }
             if r.kind == 3: AlbumTrackRow {
-                x: pad + mod(r.track-index, 2) * (root.col-w + 24px);
-                width: root.col-w;
+                x: root.row-x;
+                width: parent.width - root.row-x - 33px;
                 item: r.item;
+                property <length> pointer-x: root.absolute-position.x + root.mouse-x;
+                property <length> pointer-y: root.absolute-position.y + root.mouse-y;
+                hot: root.has-hover && root.mouse-y >= root.top && root.mouse-y < root.height
+                    && pointer-x >= self.absolute-position.x && pointer-x < self.absolute-position.x + self.width
+                    && pointer-y >= self.absolute-position.y && pointer-y < self.absolute-position.y + self.height;
+                hover-pointer: { tracked: true, active: self.hot, x: pointer-x, y: pointer-y };
                 pos: r.pos;
                 block: "history";
                 index: idx;
@@ -152,7 +163,7 @@ export component HistoryPage inherits Rectangle {
             y: 16px;
             height: 10 * 56px;
             Shimmer { x: root.pad; y: 0; width: 260px; height: 26px; border-radius: Theme.radius-size-s; }
-            for i in 8: Shimmer { x: root.pad + mod(i, 2) * (root.col-w + 24px); y: 52px + floor(i / 2) * 56px; width: 40px; height: 40px; border-radius: Theme.radius-size-s; }
+            for i in 8: Shimmer { x: root.pad; y: 52px + i * 56px; width: 40px; height: 40px; border-radius: Theme.radius-size-s; }
         }
     }
 

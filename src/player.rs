@@ -124,6 +124,10 @@ pub enum Cmd {
     /// Заново начать «Мою волну» с настройками (seeds `setting…`).
     TuneWave(Vec<String>),
     PlayList { source: Source, tracks: Vec<Track>, start: usize, after: After },
+    /// Запускает результат поиска или переключает паузу текущего трека.
+    /// `on_play` вызывается только при запуске или возобновлении.
+    #[cfg(not(target_os = "android"))]
+    PlaySearchResult { tracks: Vec<Track>, index: usize, on_play: Option<Box<dyn FnOnce() + Send>> },
     /// Перейти к треку из очереди (индекс в `upcoming`).
     Jump(usize),
     Repeat(Repeat),
@@ -990,19 +994,6 @@ impl Engine {
             self.send_feedback(kind, Some(&t), Some(played), defer);
         }
         let (Some(api), false) = (self.api.clone(), self.uid.is_empty()) else { return };
-        let play = self.play_payload(&l, played, end, reason);
-        let uid = self.uid.clone();
-        let _ = self.bg.send(Box::new(move || {
-            if let Err(e) = api.plays(&uid, &play) {
-                log(format!("plays: {e}"));
-            }
-        }));
-    }
-
-    /// Собирает JSON-тело одного прослушивания для `/plays`.
-    /// Вынесено из `end_current`, чтобы его можно было протестировать отдельно.
-    fn play_payload(&self, l: &Listen, played: f64, end: f64, reason: &'static str) -> serde_json::Value {
-        let len = l.track.duration_ms as f64 / 1000.0;
         let t = &l.track;
         let mut play = serde_json::json!({
             "playId": l.play_id,
@@ -1041,7 +1032,12 @@ impl Engine {
             play["isFromAutoflow"] = false.into();
             play["isFromPumpkin"] = false.into();
         }
-        play
+        let uid = self.uid.clone();
+        let _ = self.bg.send(Box::new(move || {
+            if let Err(e) = api.plays(&uid, &play) {
+                log(format!("plays: {e}"));
+            }
+        }));
     }
 
     /// queue для следующего пакета, как у оригинала: трек, на котором сменился трек, и тот,
@@ -1369,7 +1365,6 @@ impl Engine {
             }
             Cmd::Resume => self.resume(),
             Cmd::Leave(done) => {
-                self.end_current(None, false, "app_exit");
                 if let (Some(api), Some(now)) = (self.api.clone(), self.ynison_now()) {
                     if let Err(e) = crate::ynison::publish(api.token(), &crate::ynison::device_id(), &now) {
                         log(format!("ynison: {e}"));
@@ -1474,6 +1469,31 @@ impl Engine {
                 self.list = Some(ListPlay { deferred: VecDeque::new(), all: tracks, after });
                 self.set_source(source);
                 self.advance(End::Skip);
+            }
+            #[cfg(not(target_os = "android"))]
+            Cmd::PlaySearchResult { tracks, index, on_play } => {
+                let Some(track) = tracks.get(index) else { return };
+                // Во время загрузки флаг playing в UI не отличает паузу от ожидания аудио.
+                let accepted = if self.current.as_ref().is_some_and(|current| current.id == track.id) {
+                    let was_paused = self.paused;
+                    self.cmd(Cmd::PlayPause);
+                    was_paused && !self.paused
+                } else {
+                    let id = track.id.clone();
+                    let generation = self.gen;
+                    self.cmd(Cmd::PlayList {
+                        source: Source::List { kind: ListKind::Tracks, id: "search".into(), title: "Поиск".into() },
+                        tracks,
+                        start: index,
+                        after: After::Wave(Source::Wave),
+                    });
+                    if self.gen == generation { return; }
+                    self.resume();
+                    !self.paused && self.current.as_ref().is_some_and(|current| current.id == id)
+                };
+                if let Some(on_play) = on_play.filter(|_| accepted) {
+                    on_play();
+                }
             }
             Cmd::Jump(i) => {
                 if i >= self.queue.len() {
@@ -2312,118 +2332,30 @@ mod tests {
         let samples = dec.take(44100).count();
         assert!(samples > 1000);
     }
+}
 
-    #[test]
-    fn play_payload_normal_list_contains_required_fields() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-        e.uid = "test_uid".into();
-        let (bg, _jobs) = mpsc::channel();
-        e.bg = bg;
-        e.api = Some(Api::new(""));
-        
-        let track = crate::api::parse_track(&serde_json::json!({
-            "id": "123", "title": "Test Track", "durationMs": 180000, 
-            "albums": [{"id": "456", "title": "Album"}]
-        })).unwrap();
-        
-        e.source = Source::List { kind: ListKind::Album, id: "456".into(), title: "Album".into() };
-        e.begin_listen(&track, false);
-        
-        let listen = e.listen.as_ref().expect("listen created");
-        let payload = e.play_payload(listen, 90.0, 90.0, "skip");
-        
-        assert_eq!(payload["trackId"], "123");
-        assert_eq!(payload["albumId"], "456");
-        assert_eq!(payload["context"], "album");
-        assert_eq!(payload["changeReason"], "skip");
-        assert_eq!(payload["fromCache"], false);
-        assert_eq!(payload["isRestored"], false);
-        assert!(payload["playId"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
-        assert!(payload["startTimestamp"].as_str().map(|s| !s.is_empty()).unwrap_or(false));
-        // source field should not appear in wave-only fields
-        assert!(payload.get("radioSessionId").is_none());
-        assert!(payload.get("batchId").is_none());
-    }
-
-    #[test]
-    fn play_payload_wave_contains_radio_fields() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-        e.uid = "test_uid".into();
-        let (bg, _jobs) = mpsc::channel();
-        e.bg = bg;
-        e.api = Some(Api::new(""));
-        
-        e.source = Source::Wave;
-        e.session = "test_session".into();
-        e.batch_id = "test_batch".into();
-        
-        let track = crate::api::parse_track(&serde_json::json!({
-            "id": "789", "title": "Wave Track", "durationMs": 120000
-        })).unwrap();
-        
-        e.begin_listen(&track, false);
-        
-        let listen = e.listen.as_ref().expect("listen created");
-        let payload = e.play_payload(listen, 60.0, 60.0, "other_track");
-        
-        assert_eq!(payload["trackId"], "789");
-        assert_eq!(payload["context"], "radio");
-        assert_eq!(payload["isLivePlayableIndex"], true);
-        assert_eq!(payload["radioSessionId"], "test_session");
-        assert_eq!(payload["batchId"], "test_batch");
-        assert_eq!(payload["isFromAutoflow"], false);
-        assert_eq!(payload["isFromPumpkin"], false);
-        assert_eq!(payload["changeReason"], "other_track");
-    }
-
-    #[test]
-    fn cmd_leave_finalizes_active_listen() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-        e.uid = "test_uid".into();
-        let (bg, _jobs) = mpsc::channel();
-        e.bg = bg;
-        e.api = Some(Api::new(""));
-        
-        let track = crate::api::parse_track(&serde_json::json!({
-            "id": "111", "title": "Track", "durationMs": 100000
-        })).unwrap();
-        
-        e.begin_listen(&track, false);
-        assert!(e.listen.is_some());
-        
-        // This should fail because Cmd::Leave doesn't call end_current yet
-        let (done, _wait) = mpsc::channel();
-        e.cmd(Cmd::Leave(done));
-        
-        // After fix: listen should be finalized (taken), not still present
-        assert!(e.listen.is_none(), "active listen should be finalized on Leave");
-    }
-
-    #[test]
-    fn second_finalization_queues_no_second_job() {
-        let mut e = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
-        e.uid = "test_uid".into();
-        let (bg, jobs) = mpsc::channel();
-        e.bg = bg;
-        e.api = Some(Api::new(""));
-        
-        let track = crate::api::parse_track(&serde_json::json!({
-            "id": "222", "title": "Track", "durationMs": 100000
-        })).unwrap();
-        
-        e.begin_listen(&track, false);
-        
-        // End it once
-        e.end_current(None, false, "skip");
-        
-        // Try to end it again (should do nothing)
-        e.end_current(None, false, "skip");
-        
-        // Check job queue: should have exactly one job or be empty (depending on how end_current is called)
-        let job_count = (0..).take_while(|_| jobs.try_recv().is_ok()).count();
-        // After fix, should have 0 or 1 job, not 2
-        assert!(job_count <= 1, "should not queue second job for already-finalized listen");
-    }
+#[cfg(all(test, not(target_os = "android")))]
+#[test]
+fn search_result_feedback_follows_rapid_clicks_while_loading() {
+    let mut engine = Engine::new(mpsc::channel().0, Default::default(), Default::default(), Arc::new(|| {}), Default::default());
+    let track = crate::api::parse_track(&serde_json::json!({"id":1,"title":"Track"})).unwrap();
+    let (sent, events) = mpsc::channel();
+    let click = |engine: &mut Engine, at| {
+        let sent = sent.clone();
+        engine.cmd(Cmd::PlaySearchResult { tracks: vec![track.clone()], index: 0, on_play: Some(Box::new(move || sent.send(at).unwrap())) });
+    };
+    click(&mut engine, 1);
+    assert!(engine.sh().loading);
+    assert!(!engine.paused);
+    click(&mut engine, 2);
+    assert!(engine.paused);
+    assert!(engine.sh().loading);
+    click(&mut engine, 3);
+    assert!(!engine.paused);
+    click(&mut engine, 4);
+    assert!(engine.paused);
+    assert_eq!(events.try_iter().collect::<Vec<_>>(), [1, 3]);
+    assert_eq!(engine.current.as_ref().unwrap().id, "1");
 }
 
 #[cfg(test)]

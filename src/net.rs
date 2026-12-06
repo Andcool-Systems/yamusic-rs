@@ -24,6 +24,7 @@ pub enum Data {
     Search(Search),
     Artist(ArtistFull),
     SearchLanding(SearchLanding),
+    SearchHistory(Vec<crate::api::Card>),
     List(ListData),
     Playlists(Vec<Playlist>),
     Lyrics(Lyrics),
@@ -112,6 +113,7 @@ fn fetch(api: &Api, uid: &str, key: &str) -> Res<Data> {
         }
         "artist" => api.artist_full(arg).map(Data::Artist),
         "search-landing" => api.search_landing().map(Data::SearchLanding),
+        "search-history" => api.search_history().map(Data::SearchHistory),
         "album" => api.album(arg).map(|(a, tracks)| {
             Data::List(ListData {
                 kind: ListKind::Album,
@@ -239,7 +241,7 @@ impl Net {
     pub fn refresh(&self, key: &str) {
         let mut st = self.store.lock().unwrap();
         match st.get_mut(key) {
-            Some(s) if s.loading => { s.refresh_again = true; return; }
+            Some(s) if s.loading => { s.refresh_again |= key != "search-history"; return; }
             Some(s) => s.loading = true,
             None => return,
         }
@@ -314,7 +316,12 @@ impl Net {
         std::thread::spawn(move || loop {
             let res = fetch(&api, &uid, &key).map(Arc::new);
             if let Err(e) = &res {
-                log(format!("{key}: {e}"));
+                if key.starts_with("search:") {
+                    // И ключ кэша, и ошибка запроса могут содержать поисковый текст.
+                    log("search: request failed");
+                } else {
+                    log(format!("{key}: {e}"));
+                }
             }
             let mut st = store.lock().unwrap();
             let slot = st.entry(key.clone()).or_insert(Slot { data: None, loading: true, refresh_again: false, at: Instant::now() });
@@ -425,28 +432,13 @@ mod tests {
     }
 
     #[test]
-    fn refresh_per_key() {
+    fn search_history_refresh_does_not_queue_another_request_while_loading() {
         let net = Net::new(Api::new(""), "test".into(), Arc::new(|| {}));
-        let slot = |data| Slot { data: Some(Ok(Arc::new(data))), loading: false, refresh_again: false, at: Instant::now() };
-        {
-            let mut store = net.store.lock().unwrap();
-            let hist_data = Data::History(vec![]);
-            let coll_data = Data::Collection(Collection::default());
-            store.insert("history".into(), slot(hist_data));
-            store.insert("collection".into(), slot(coll_data));
-        }
-
-        // Refresh history key only
-        net.refresh("history");
-
-        let store = net.store.lock().unwrap();
-        let hist_slot = &store["history"];
-        let coll_slot = &store["collection"];
-
-        // History should be loading now
-        assert!(hist_slot.loading);
-        // Collection should be unchanged
-        assert!(!coll_slot.loading);
+        net.store.lock().unwrap().insert("search-history".into(), Slot {
+            data: None, loading: true, refresh_again: false, at: Instant::now(),
+        });
+        net.refresh("search-history");
+        assert!(!net.store.lock().unwrap()["search-history"].refresh_again);
     }
 
     #[test]

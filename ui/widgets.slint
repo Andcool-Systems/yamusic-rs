@@ -375,6 +375,7 @@ export component CircleButton inherits Rectangle {
     in property <length> diameter: 40px;
     in property <length> icon-size: 24px;
     in property <brush> icon-color: Theme.controls-color-secondary-on-default-enabled;
+    in property <bool> enabled: true;
     callback clicked;
     width: diameter;
     height: diameter;
@@ -385,6 +386,7 @@ export component CircleButton inherits Rectangle {
     animate background { duration: App.motion ? Theme.duration-transition : 0ms; }
     Icon { source: icon; size: icon-size; colorize: icon-color; }
     ta := TouchArea {
+        enabled: root.enabled;
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
     }
@@ -522,9 +524,13 @@ export component ArtistLinks inherits Rectangle {
     in property <brush> ink: Theme.controls-color-primary-text-enabled;
     in property <brush> ink-hover: Theme.controls-color-primary-text-enabled-variant;
     in property <bool> links: true;
+    // Позиция курсора от страницы сохраняется, даже если обновление модели пересоздало ссылки.
+    in property <{ tracked: bool, x: length, y: length }> hover-pointer;
     out property <length> content-width: row.preferred-width;
     callback clicked(int);
     clip: true;
+    property <bool> pointer-inside: hover-pointer.x >= 0px && hover-pointer.x < root.width
+        && hover-pointer.y >= 0px && hover-pointer.y < root.height;
     row := HorizontalLayout {
         alignment: start;
         for n[i] in root.names: Text {
@@ -533,7 +539,11 @@ export component ArtistLinks inherits Rectangle {
             horizontal-stretch: 0;
             font-size: root.font-size;
             font-weight: 500;
-            color: ta.has-hover && root.links ? root.ink-hover : root.ink;
+            property <length> pointer-x: root.hover-pointer.x - row.x - self.x;
+            property <bool> highlighted: root.hover-pointer.tracked
+                ? root.pointer-inside && pointer-x >= 0px && pointer-x < self.width
+                : ta.has-hover;
+            color: root.links && highlighted ? root.ink-hover : root.ink;
             animate color { duration: App.motion ? Theme.duration-transition : 0ms; }
             ta := TouchArea {
                 enabled: root.links;
@@ -548,31 +558,32 @@ export component ArtistLinks inherits Rectangle {
 export component ExplicitMark inherits Rectangle {
     in property <brush> ink: Theme.controls-color-primary-text-enabled;
     in property <length> size: 18px;
+    in property <bool> highlighted: native-hover;
+    out property <bool> native-hover: ta.has-hover;
     width: size;
     height: size;
+    function show-hint() {
+        App.hint-x = root.absolute-position.x + root.width / 2;
+        App.hint-y = root.absolute-position.y;
+        App.hint-open = true;
+    }
+    changed highlighted => {
+        if root.highlighted {
+            root.show-hint();
+        } else if App.hint-x == root.absolute-position.x + root.width / 2 && App.hint-y == root.absolute-position.y {
+            App.hint-open = false;
+        }
+    }
     Image {
         width: root.size;
         height: root.size;
         source: Icons.exclamation;
-        colorize: ta.has-hover ? Theme.controls-color-primary-text-enabled-variant : root.ink;
+        colorize: root.highlighted ? Theme.controls-color-primary-text-enabled-variant : root.ink;
         image-fit: contain;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        changed has-hover => {
-            if self.has-hover {
-                App.hint-x = root.absolute-position.x + root.width / 2;
-                App.hint-y = root.absolute-position.y;
-                App.hint-open = true;
-            } else {
-                App.hint-open = false;
-            }
-        }
-        clicked => {
-            App.hint-x = root.absolute-position.x + root.width / 2;
-            App.hint-y = root.absolute-position.y;
-            App.hint-open = true;
-        }
+        clicked => { root.show-hint(); }
     }
 }
 

@@ -5,49 +5,61 @@ import { Icons, Icon, Cover, Pic, ExplicitMark, CircleButton } from "widgets.sli
 import { App, CardItem, PlaylistCardAction, PlaylistCardState } from "state.slint";
 import { BlockHeader } from "rows.slint";
 
+component PlaylistSecondaryButton inherits CircleButton {
+    diameter: 36px;
+    icon-size: 20px;
+    background: #121212d9;
+    icon-color: #e6e6e6;
+}
+
 export component PlaylistCardActions inherits Rectangle {
     in property <string> target;
     in property <string> title;
+    callback play;
+    play => { App.playlist-card-action(PlaylistCardAction.play, root.target, root.title, 0px, 0px); }
     property <PlaylistCardState> state: App.playlist-card-state(target, App.playlist-card-revision);
+    in property <bool> hot;
+    opacity: hot ? 1 : 0;
+    animate opacity { duration: App.motion ? Theme.duration-transition : 0ms; easing: ease; }
     border-radius: Theme.radius-size-l;
     background: #00000059;
 
     CircleButton {
+        enabled: root.hot;
         x: 12px;
         y: parent.height - self.height - 12px;
         diameter: 48px;
-        icon: Icons.play-xxs;
-        clicked => { App.playlist-card-action(PlaylistCardAction.play, root.target, root.title, 0px, 0px); }
+        icon-size: 24.5px;
+        background: #fff;
+        icon-color: #000;
+        icon: App.playing && root.target != "" && App.current-playlist-target == root.target ? Icons.pause-small : Icons.play-xxs;
+        clicked => { root.play(); }
     }
-    CircleButton {
+    PlaylistSecondaryButton {
+        enabled: root.hot;
         x: parent.width - self.width - 12px;
         y: 12px;
-        diameter: 36px;
-        icon-size: 20px;
         icon: root.state.pinned ? Icons.pin-filled-small : Icons.pin-small;
         clicked => { App.playlist-card-action(PlaylistCardAction.pin, root.target, root.title, 0px, 0px); }
     }
-    if root.state.trailer: CircleButton {
+    if root.state.trailer: PlaylistSecondaryButton {
+        enabled: root.hot;
         x: 12px;
         y: parent.height - self.height - 68px;
-        diameter: 36px;
-        icon-size: 20px;
         icon: Icons.trailer-small;
         clicked => { App.playlist-card-action(PlaylistCardAction.trailer, root.target, root.title, 0px, 0px); }
     }
-    if root.state.can-like: CircleButton {
+    if root.state.can-like: PlaylistSecondaryButton {
+        enabled: root.hot;
         x: parent.width - self.width - 12px;
         y: parent.height - self.height - 12px;
-        diameter: 36px;
-        icon-size: 20px;
         icon: root.state.liked ? Icons.liked-small : Icons.like-small;
         clicked => { App.playlist-card-action(PlaylistCardAction.like, root.target, root.title, 0px, 0px); }
     }
-    CircleButton {
+    PlaylistSecondaryButton {
+        enabled: root.hot;
         x: parent.width - self.width - (root.state.can-like ? 56px : 12px);
         y: parent.height - self.height - 12px;
-        diameter: 36px;
-        icon-size: 20px;
         icon: Icons.more-small;
         clicked => {
             App.playlist-card-action(PlaylistCardAction.menu, root.target, root.title,
@@ -81,6 +93,14 @@ export component CardTile inherits Rectangle {
     in property <length> size: 191px;
     in property <bool> mix;
     callback clicked;
+    callback play;
+    play => {
+        if root.item.playlist-target == "" {
+            root.clicked();
+        } else {
+            App.playlist-card-action(PlaylistCardAction.play, root.item.playlist-target, root.item.title, 0px, 0px);
+        }
+    }
     width: size;
     height: mix ? size + 32px : size + 8px + 18px + (item.subtitle != "" ? 18px : 0) + (item.year != "" || item.likes != "" ? 18px : 0);
 
@@ -188,23 +208,19 @@ export component CardTile inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => { root.clicked(); }
-        if ta.has-hover && !root.mix && !root.item.round && root.item.playlist-target != "": PlaylistCardActions {
+        if !root.mix && !root.item.round && root.item.playlist-target != "": PlaylistCardActions {
+            hot: ta.has-hover;
             y: 0px;
             height: root.size;
             target: root.item.playlist-target;
             title: root.item.title;
+            play => { root.play(); }
         }
         if ta.has-hover && !root.mix && (root.item.round || root.item.playlist-target == ""): CardPlay {
             y: 0px;
             height: root.size;
             round: root.item.round;
-            clicked => {
-                if root.item.playlist-target == "" {
-                    root.clicked();
-                } else {
-                    App.playlist-card-action(PlaylistCardAction.play, root.item.playlist-target, root.item.title, 0px, 0px);
-                }
-            }
+            clicked => { root.play(); }
         }
     }
 }
@@ -273,6 +289,15 @@ export component Shelf inherits Rectangle {
             mix: root.mix;
             item: root.items[i];
             clicked => { App.open-card(root.block, i); }
+            play => {
+                if root.block == "sr-artists" || root.block == "sr-albums" {
+                    App.play-result-card(root.block, i);
+                } else if self.item.playlist-target == "" {
+                    self.clicked();
+                } else {
+                    App.playlist-card-action(PlaylistCardAction.play, self.item.playlist-target, self.item.title, 0px, 0px);
+                }
+            }
         }
     }
 }

@@ -24,7 +24,7 @@ export component TrackCard inherits Rectangle {
     drop-shadow-offset-y: 1px;
     drop-shadow-color: Theme.dark ? #0000007a : #0000003d;
     clip: true;
-    TouchArea { }
+    pointer := TouchArea { }
 
     property <length> pad: Theme.spacer-size-xl;
     // «Читать полностью» раскрывает весь текст прямо в карточке.
@@ -158,6 +158,11 @@ export component TrackCard inherits Rectangle {
                 for item[i] in App.track-card-similar: TrackRow {
                     height: 56px;
                     item: item;
+                    property <length> pointer-x: pointer.absolute-position.x + pointer.mouse-x;
+                    property <length> pointer-y: pointer.absolute-position.y + pointer.mouse-y;
+                    hot: pointer.has-hover && pointer-x >= self.absolute-position.x && pointer-x < self.absolute-position.x + self.width
+                        && pointer-y >= self.absolute-position.y && pointer-y < self.absolute-position.y + self.height;
+                    hover-pointer: { tracked: true, active: self.hot, x: pointer-x, y: pointer-y };
                     block: "track-card";
                     index: i;
                     play => { App.track-card-row(i, false); }

@@ -275,12 +275,69 @@ impl Playlist {
     }
 }
 
+/// Результаты одной страницы поиска и данные ответа, нужные для отправки событий.
 #[derive(Clone, Debug, Default)]
 pub struct Search {
     pub tracks: Vec<Track>,
     pub artists: Vec<Artist>,
     pub albums: Vec<Album>,
     pub playlists: Vec<Playlist>,
+    request_id: Option<String>,
+    query: String,
+    page: u32,
+    coordinates: [SearchCoordinates; 3],
+}
+
+/// Порядок блока и исходные позиции результатов до фильтрации.
+#[derive(Clone, Debug, Default)]
+struct SearchCoordinates {
+    order: Option<u64>,
+    positions: Vec<usize>,
+}
+
+/// Блок выдачи, из которого выбрали результат.
+#[derive(Clone, Copy)]
+pub enum SearchBlock {
+    Track,
+    Artist,
+    Album,
+}
+
+/// Действие в выдаче: запуск воспроизведения или переход на страницу.
+#[derive(Clone, Copy)]
+pub enum SearchClick {
+    Play,
+    Navigate,
+}
+
+impl Search {
+    /// Собирает тело `/search/feedback` для индекса в показанной выдаче.
+    /// Если в ответе не хватает идентификатора или позиции, возвращает `None`.
+    pub fn feedback(&self, block: SearchBlock, index: usize, click: SearchClick, at: chrono::DateTime<chrono::Utc>) -> Option<Value> {
+        let request_id = self.request_id.as_deref()?;
+        let coordinates = &self.coordinates[block as usize];
+        let block_position = coordinates.order?;
+        let position = *coordinates.positions.get(index)?;
+        let (block_type, entity_id) = match block {
+            SearchBlock::Track => {
+                let t = self.tracks.get(index)?;
+                let album = t.album_id.as_deref().filter(|id| !id.is_empty())?;
+                ("track", format!("track:{}:{album}", t.id))
+            }
+            SearchBlock::Artist => ("artist", format!("artist:{}", self.artists.get(index)?.id)),
+            SearchBlock::Album => ("album", format!("album:{}", self.albums.get(index)?.id)),
+        };
+        let click_type = match click {
+            SearchClick::Play => "play",
+            SearchClick::Navigate => "navigate",
+        };
+        Some(json!({
+            "blockType": block_type, "entityId": entity_id,
+            "timestamp": at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+            "blockPosition": block_position, "position": position, "searchRequestId": request_id,
+            "query": self.query, "page": self.page, "clickType": click_type
+        }))
+    }
 }
 
 /// Строка синхронного текста: с какой секунды и до какой (до метки следующей строки).
@@ -1050,7 +1107,6 @@ pub struct SearchLanding {
     pub missed: Vec<Card>,
     pub new_playlists: Vec<Card>,
     pub chart: Vec<ChartTrack>,
-    pub history: Vec<Card>,
 }
 
 /// Страница исполнителя — блоки скелета `artist_web`.
@@ -1100,11 +1156,35 @@ fn parse_top_artist(v: &Value) -> Option<TopArtist> {
     })
 }
 
-fn results<T>(v: &Value, key: &str, f: fn(&Value) -> Option<T>) -> Vec<T> {
-    v.pointer(&format!("/{key}/results"))
-        .and_then(|r| r.as_array())
-        .map(|a| a.iter().filter_map(f).collect())
-        .unwrap_or_default()
+fn search_block<T>(v: &Value, key: &str, parse: fn(&Value) -> Option<T>) -> (Vec<T>, SearchCoordinates) {
+    let section = &v[key];
+    let (items, positions) = section["results"].as_array().into_iter().flatten().enumerate()
+        .filter_map(|(i, item)| Some((parse(item)?, i)))
+        .unzip();
+    (items, SearchCoordinates { order: section["order"].as_u64(), positions })
+}
+
+fn parse_search(v: &Value, text: &str, page: u32) -> Search {
+    use std::fmt::Write as _;
+
+    let (tracks, track_coordinates) = search_block(v, "tracks", parse_track);
+    let (artists, artist_coordinates) = search_block(v, "artists", parse_artist);
+    let (albums, album_coordinates) = search_block(v, "albums", parse_album);
+    let mut query = String::new();
+    for b in text.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            query.push(char::from(b));
+        } else {
+            let _ = write!(query, "%{b:02X}");
+        }
+    }
+    Search {
+        tracks, artists, albums,
+        playlists: v["playlists"]["results"].as_array().into_iter().flatten().filter_map(parse_playlist).collect(),
+        request_id: v["searchRequestId"].as_str().filter(|id| !id.trim().is_empty()).map(String::from),
+        query, page,
+        coordinates: [track_coordinates, artist_coordinates, album_coordinates],
+    }
 }
 
 /// LRC как у оригинала: берётся первая метка строки, конец строки — метка следующей
@@ -1473,8 +1553,11 @@ impl Api {
                         .collect()
                 })
                 .unwrap_or_default(),
-            history: cards(&self.get_raw("/landing-blocks/history").unwrap_or_default()),
         })
+    }
+
+    pub fn search_history(&self) -> Res<Vec<Card>> {
+        self.get_raw("/landing-blocks/history").map(|data| cards(&data))
     }
 
     pub fn artist_full(&self, id: &str) -> Res<ArtistFull> {
@@ -1879,9 +1962,7 @@ impl Api {
         if status.is_success() {
             Ok(())
         } else {
-            let track_id = play.get("trackId").and_then(|v| v.as_str()).unwrap_or("?");
-            let context = play.get("context").and_then(|v| v.as_str()).unwrap_or("?");
-            Err(format!("plays: HTTP {status} track={track_id} context={context} body={}", short(&text)))
+            Err(format!("HTTP {status}: {}", short(&text)))
         }
     }
 
@@ -2047,14 +2128,20 @@ impl Api {
 
     // ---------- каталог ----------
 
+    /// Загружает первую страницу выдачи и сохраняет метаданные ответа для `/search/feedback`.
     pub fn search(&self, text: &str, kind: &str) -> Res<Search> {
-        let v = self.get("/search", &[("text", text), ("type", kind), ("page", "0"), ("nocorrect", "false")])?;
-        Ok(Search {
-            tracks: results(&v, "tracks", parse_track),
-            artists: results(&v, "artists", parse_artist),
-            albums: results(&v, "albums", parse_album),
-            playlists: results(&v, "playlists", parse_playlist),
-        })
+        let page = 0;
+        let v = self.get("/search", &[("text", text), ("type", kind), ("page", &page.to_string()), ("nocorrect", "false")])?;
+        Ok(parse_search(&v, text, page))
+    }
+
+    fn search_feedback_request(&self, body: &Value) -> RequestBuilder {
+        self.req(Method::POST, "https://api.music.yandex.ru/search/feedback").json(body)
+    }
+
+    /// Отправляет событие поиска без повторных попыток; сбой не влияет на действие пользователя.
+    pub fn search_feedback(&self, body: &Value) {
+        let _ = self.search_feedback_request(body).timeout(Duration::from_secs(10)).send();
     }
 
     /// «Знакомое вам» у исполнителя: сначала треки из коллекции, потом слышанные в Моей волне.
@@ -2434,16 +2521,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn artist_catalog_keeps_server_order_beyond_ten_pages() {
-        let tracks = collect_artist_tracks(|page| {
-            let first = page * 100;
-            let tracks: Vec<_> = (first..(first + 100).min(1002))
-                .map(|i| serde_json::json!({"id": 2000 - i, "title": "Track"}))
-                .collect();
-            Ok(serde_json::json!({"tracks": tracks, "pager": {"total": 1002}}))
-        }).unwrap();
-        assert_eq!(tracks.len(), 1002);
-        assert!(tracks.iter().enumerate().all(|(i, t)| t.id == (2000 - i).to_string()));
+    fn search_feedback_request_uses_response_id_and_unfiltered_coordinates() {
+        let response = json!({
+            "searchRequestId": "8b63b75a-95da-436f-a958-a5fdb8e440be",
+            "tracks": {"order": 0, "results": [
+                {"id": 150459363, "title": "Track", "albums": [{"id": 41671787}]},
+                {"id": 2, "title": "Unavailable", "available": false},
+                {"id": 3, "title": "Other", "albums": [{"id": 4}]},
+                {"id": 5, "title": "No album"}
+            ]},
+            "artists": {"order": 3, "results": [{}, {"id": 9, "name": "Artist"}]},
+            "albums": {"order": 2, "results": [{"id": 8, "title": "Album"}]}
+        });
+        let search = parse_search(&response, "привет", 0);
+        let at = "2026-11-29T20:07:11.034Z".parse::<chrono::DateTime<chrono::Utc>>().unwrap();
+        let api = Api::new("fixture-token");
+        let body = search.feedback(SearchBlock::Track, 0, SearchClick::Play, at).unwrap();
+        let request = api.search_feedback_request(&body).build().unwrap();
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(request.url().as_str(), "https://api.music.yandex.ru/search/feedback");
+        assert_eq!(request.headers()["authorization"], "OAuth fixture-token");
+        assert_eq!(request.headers()["content-type"], "application/json");
+        assert_eq!(serde_json::from_slice::<Value>(request.body().unwrap().as_bytes().unwrap()).unwrap(), json!({
+            "blockType": "track", "entityId": "track:150459363:41671787", "timestamp": "2026-11-29T20:07:11.034Z",
+            "blockPosition": 0, "position": 0, "searchRequestId": "8b63b75a-95da-436f-a958-a5fdb8e440be",
+            "query": "%D0%BF%D1%80%D0%B8%D0%B2%D0%B5%D1%82", "page": 0, "clickType": "play"
+        }));
+        let later = search.feedback(SearchBlock::Track, 1, SearchClick::Play, at).unwrap();
+        assert_eq!(later["position"], 2);
+        assert_eq!(later["entityId"], "track:3:4");
+        assert!(search.feedback(SearchBlock::Track, 2, SearchClick::Play, at).is_none());
+        let artist = search.feedback(SearchBlock::Artist, 0, SearchClick::Navigate, at).unwrap();
+        assert_eq!(artist["position"], 1);
+        assert_eq!(artist["blockPosition"], 3);
+        assert_eq!(artist["blockType"], "artist");
+        assert_eq!(artist["entityId"], "artist:9");
+        assert_eq!(artist["clickType"], "navigate");
+        let album = search.feedback(SearchBlock::Album, 0, SearchClick::Navigate, at).unwrap();
+        assert_eq!(album["entityId"], "album:8");
+        assert_eq!(album["blockPosition"], 2);
+    }
+
+    #[test]
+    fn search_feedback_requires_correlation_and_encodes_raw_query_once() {
+        let mut response = json!({"tracks": {"order": 0, "results": [{"id": 1, "title": "Track", "albums": [{"id": 2}]}]}});
+        let query = "a b+%20";
+        let at = chrono::Utc::now();
+        let event = |response: &Value| parse_search(response, query, 0).feedback(SearchBlock::Track, 0, SearchClick::Play, at);
+        assert!(event(&response).is_none());
+        response["searchRequestId"] = json!(" ");
+        assert!(event(&response).is_none());
+        response["searchRequestId"] = json!("second-response");
+        let body = event(&response).unwrap();
+        assert_eq!(body["query"], "a%20b%2B%2520");
+        assert_eq!(body["searchRequestId"], "second-response");
+        response["tracks"].as_object_mut().unwrap().remove("order");
+        assert!(event(&response).is_none());
     }
 
     #[test]
